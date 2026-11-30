@@ -15,7 +15,7 @@ import av
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 
 from src.ai.fraction_lesson import FractionLesson, read_fraction_page
-from src.ai.llm_service import LLMMessage
+from src.ai.realtime_lesson import LLMMessage
 from src.ai.realtime_lesson import RealtimeLesson
 
 router = APIRouter(prefix="/api/v1/glasses", tags=["Tutoring"])
@@ -227,8 +227,8 @@ async def teach(ws, llm, turn, question, next_view, history, visuals, awaiting_p
         if not spoken:
             raise ValueError("No spoken explanation")
         awaiting_playback[turn] = (
-            LLMMessage(role="user", content=question),
-            LLMMessage(role="assistant", content=" ".join(spoken)),
+            LLMMessage(role="user", text=question),
+            LLMMessage(role="assistant", text=" ".join(spoken)),
         )
         done = {"type": "done", "id": turn}
         if practice and (lesson is None or practice == "equivalent_fractions"):

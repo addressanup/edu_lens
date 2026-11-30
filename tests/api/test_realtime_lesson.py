@@ -5,7 +5,7 @@ from contextlib import aclosing
 import pytest
 from websockets.asyncio.server import serve
 
-from src.ai.llm_service import LLMMessage
+from src.ai.realtime_lesson import LLMMessage
 from src.ai.realtime_lesson import MODEL, REALTIME_URL, RealtimeLesson
 from src.api.glasses import TEACH
 
@@ -14,12 +14,11 @@ def test_glasses_configuration_is_independent_of_browser_tutor(monkeypatch):
     from fastapi.testclient import TestClient
     from src.api import main
 
-    monkeypatch.setattr(main, "tutor_engine", None)
     monkeypatch.setenv("OPENAI_API_KEY", "fixture")
     client = TestClient(main.app)
     health = client.get("/health").json()
     assert health["glasses_key_configured"] and health["glasses_model"] == MODEL
-    assert health["status"] == "healthy" and not health["vision_available"]
+    assert health["status"] == "healthy"
     monkeypatch.delenv("OPENAI_API_KEY")
     assert client.get("/health").json()["status"] == "degraded"
 

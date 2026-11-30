@@ -1,5 +1,6 @@
 """One OpenAI Realtime connection per glasses lesson, shared by successive turns."""
 
+from dataclasses import dataclass
 import json
 
 from websockets.asyncio.client import connect
@@ -7,6 +8,12 @@ from websockets.protocol import State
 
 MODEL = "gpt-realtime-2.1"
 REALTIME_URL = f"wss://api.openai.com/v1/realtime?model={MODEL}"
+
+
+@dataclass(frozen=True)
+class LLMMessage:
+    role: str
+    text: str
 
 
 class RealtimeLesson:
