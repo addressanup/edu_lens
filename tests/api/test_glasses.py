@@ -396,7 +396,16 @@ def test_legacy_spoken_response_is_not_proof_and_recent_success_supersedes_old_g
 
 def test_only_three_product_routes():
     from src.api.main import app
-    assert {r.path for r in app.routes} == {URL, "/health", "/api/v1/learning-record/sync"}
+    # FastAPI can represent included routers as nested or flattened routes.
+    routes = [leaf for route in app.routes for leaf in
+              (route.original_router.routes if hasattr(route, "original_router") else [route])]
+    assert {r.path for r in routes} == {URL, "/health", "/api/v1/learning-record/sync"}
+    client = TestClient(app)
+    for path in ("/api/v1/children", "/docs", "/redoc", "/openapi.json"):
+        assert client.get(path).status_code == 404
+    for path in ("/ws/parent", "/ws/observe"):
+        with pytest.raises(WebSocketDisconnect), client.websocket_connect(path):
+            pass
 
 
 @pytest.mark.parametrize(("explanation", "expected"), [

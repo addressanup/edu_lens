@@ -48,3 +48,5 @@ adb reverse tcp:18949 tcp:18949
 cd mobile/android
 ./gradlew :edulens-glasses:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=ai.edulens.glasses.WearableLessonTest -Pandroid.testInstrumentationRunnerArguments.lessonEndpoint=ws://127.0.0.1:18949/api/v1/glasses/live
 ```
+
+The phone-stand integration test uses the emulator’s rear camera and a fresh synthetic learner record on the real server. Reverse port 8000, configure the test key digest and a disposable database, then run the instrumented test with `class=ai.edulens.glasses.PhoneStandTest` and `phoneStandKey` set to the disposable key. It restores a seven-day-old glasses attempt, answers a retention question on the phone and checks the synced report.
