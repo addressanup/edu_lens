@@ -41,7 +41,7 @@ internal class WearableLesson(
   private val onReport: (LessonReport) -> Unit,
   private val endpoint: String,
   private val practiceTopics: Set<String>,
-  private val previousItem: () -> Int?,
+  private val lastAttempts: () -> org.json.JSONArray,
   private val stage: String?,
   private val goal: String?,
   private var slower: Boolean,
@@ -209,7 +209,7 @@ internal class WearableLesson(
         turnCheck?.let { check ->
           if (check.result == "asked" || attempts.lastOrNull()?.item != check.item) attempts.add(check)
           else attempts[attempts.lastIndex] = check
-          lastTopic = "equivalent_fractions"
+          lastTopic = turnTopic ?: lastTopic ?: "equivalent_fractions"
         }
         link?.heard(id)
         publish(state.copy(answers = state.answers + 1))
@@ -225,7 +225,7 @@ internal class WearableLesson(
     var problem = ""
     try {
       coroutineScope {
-        val wire = LessonLink(endpoint, canShow, previousItem(), stage, goal)
+        val wire = LessonLink(endpoint, canShow, lastAttempts(), stage, goal)
         link = wire
         try {
           val hello = withTimeout(10000) { wire.events.receive() }

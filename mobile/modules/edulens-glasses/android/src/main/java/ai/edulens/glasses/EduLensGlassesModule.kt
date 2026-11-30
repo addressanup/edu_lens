@@ -169,11 +169,12 @@ class EduLensGlassesModule : Module() {
   }
 
   private fun checkView(check: FractionCheck) = checks.optJSONObject(check.item)?.let { item ->
-    mapOf("question" to item.getString("display"), "result" to check.result, "responded" to check.responded)
+    mapOf("question" to item.getString("display"), "result" to check.result, "reasoningStatus" to check.reasoningStatus,
+      "elapsedDays" to check.elapsedDays, "gap" to check.gap)
   }
 
   private fun reportView(report: LessonReport, record: SharedPreferences?) = mapOf(
-    "started" to report.started, "seconds" to report.seconds, "questions" to report.questions,
+    "source" to report.source, "started" to report.started, "seconds" to report.seconds, "questions" to report.questions,
     "answers" to report.answers, "cues" to report.cues, "guided" to report.guided,
     "pending" to (record != null && LearningRecord.pending(record, report.started)),
     "flagged" to (record != null && LearningRecord.flagged(record, report.started)),

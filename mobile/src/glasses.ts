@@ -1,8 +1,8 @@
 import { NativeModule, requireOptionalNativeModule } from 'expo';
 
 export type Counts = { questions: number; answers: number; cues: number };
-export type Check = { question: string; result: 'asked' | 'matched' | 'revisit'; responded: boolean };
-export type Report = Counts & { started: number; seconds: number; practice?: { topic: string; activity: string } | null;
+export type Check = { question: string; result: 'asked' | 'matched' | 'revisit'; reasoningStatus?: 'valid' | 'misconception' | 'guessed_or_unclear' | null; elapsedDays?: number | null };
+export type Report = Counts & { source: 'glasses' | 'phone_stand'; started: number; seconds: number; practice?: { topic: string; activity: string } | null;
   pending?: boolean; flagged?: boolean; guided?: boolean; check?: Check | null; attempts?: Check[] };
 export type Profile = { stage: string; language: string; goal: string; support: string };
 export type Status = Counts & {

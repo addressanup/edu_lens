@@ -156,7 +156,7 @@ class WearableLessonTest {
               question == "my turn" -> { done.put("check", JSONObject("""{"item":0,"result":"asked"}""")); "Three quarters is how many eighths?" }
               question == "give me a hint" -> "Give the number on your own, or end the check."
               question == "six eighths" -> { done.put("check", JSONObject("""{"item":0,"result":"matched"}""")); "How did you work it out?" }
-              question == "i doubled both numbers" -> { done.put("check", JSONObject("""{"item":0,"result":"matched","responded":true}""")); "Your answer matched." }
+              question == "i doubled both numbers" -> { done.put("check", JSONObject("""{"item":0,"result":"matched","reasoningStatus":"valid"}""")); "Your answer matched." }
               else -> EXPLANATION
             }
             socket.send(JSONObject().put("type","say").put("text",phrase).put("id",id).toString())
@@ -299,7 +299,7 @@ class WearableLessonTest {
       Assert.assertEquals("equivalent_fractions", report.getString("practice"))
       Assert.assertTrue(report.getBoolean("guided"))
       Assert.assertEquals("matched", report.getJSONObject("check").getString("result"))
-      Assert.assertTrue(report.getJSONObject("check").getBoolean("responded"))
+      Assert.assertEquals("valid", report.getJSONObject("check").getString("reasoningStatus"))
       Assert.assertEquals(1, report.getJSONArray("attempts").length())
       if (!expectDisplay) Assert.assertFalse(power.isInteractive)
       if (capture) {

@@ -104,8 +104,7 @@ internal open class LessonService : Service() {
             }
           }
         }, lessonEndpoint, practiceCatalog(this@LessonService).keys().asSequence().toSet(), {
-          if (record == null) LessonReport.read(prefs)?.check?.item
-          else LearningRecord.reports(record).firstNotNullOfOrNull { it.check?.item }
+          priorAttempts(this@LessonService, record)
         }, profile?.optString("stage"), profile?.optString("goal"), support == "Slower speech").run()
       } catch (e: TimeoutCancellationException) {
         issue = "Glasses or audio setup timed out. Check the glasses and their permissions."

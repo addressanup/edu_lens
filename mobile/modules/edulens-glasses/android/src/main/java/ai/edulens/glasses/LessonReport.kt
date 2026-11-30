@@ -12,8 +12,10 @@ internal fun practiceCatalog(context: Context) =
 internal fun fractionChecks(context: Context) =
   context.assets.open("fraction_checks.json").bufferedReader().use { JSONArray(it.readText()) }
 
-internal data class FractionCheck(val item: Int, val result: String, val responded: Boolean) {
+internal data class FractionCheck(val item: Int, val result: String, val responded: Boolean = false,
+  val reasoningStatus: String? = null, val gap: String? = null, val elapsedDays: Int? = null) {
   fun json() = JSONObject().put("item", item).put("result", result).put("responded", responded)
+    .put("reasoningStatus", reasoningStatus).put("gap", gap).put("elapsedDays", elapsedDays)
 
   companion object {
     fun read(data: JSONObject?): FractionCheck? {
@@ -21,17 +23,20 @@ internal data class FractionCheck(val item: Int, val result: String, val respond
       val item = data.optInt("item", -1)
       val result = data.optString("result")
       return if (item >= 0 && result in setOf("asked", "matched", "revisit"))
-        FractionCheck(item, result, data.optBoolean("responded")) else null
+        FractionCheck(item, result, data.optBoolean("responded"),
+          data.optString("reasoningStatus").takeIf { it in setOf("valid", "misconception", "guessed_or_unclear") },
+          data.optString("gap").takeIf { it in setOf("additive_scaling", "scale_factor", "inverse_operation") },
+          data.optInt("elapsedDays", -1).takeIf { it >= 0 }) else null
     }
   }
 }
 
 internal data class LessonReport(val started: Long, val seconds: Long, val questions: Int, val answers: Int, val cues: Int,
   val practice: String?, val guided: Boolean = false, val check: FractionCheck? = null,
-  val attempts: List<FractionCheck> = listOfNotNull(check)) {
+  val attempts: List<FractionCheck> = listOfNotNull(check), val source: String = "glasses") {
   fun json(): JSONObject = JSONObject().put("started", started).put("seconds", seconds).put("questions", questions)
     .put("answers", answers).put("cues", cues).put("practice", practice).put("guided", guided).put("check", check?.json())
-    .put("attempts", JSONArray(attempts.map { it.json() }))
+    .put("source", source).put("attempts", JSONArray(attempts.map { it.json() }))
 
   fun save(prefs: SharedPreferences) = synchronized(Companion) {
     prefs.edit().putString("report", json().toString()).apply()
@@ -47,7 +52,7 @@ internal data class LessonReport(val started: Long, val seconds: Long, val quest
         } ?: listOfNotNull(check)
         LessonReport(data.getLong("started"), data.getLong("seconds"), data.getInt("questions"),
           data.getInt("answers"), data.getInt("cues"), data.optString("practice").takeUnless { it.isEmpty() || it == "null" },
-          data.optBoolean("guided"), check, attempts)
+          data.optBoolean("guided"), check, attempts, data.optString("source", "glasses"))
       } catch (_: JSONException) { null }
     }
 
@@ -59,4 +64,17 @@ internal data class LessonReport(val started: Long, val seconds: Long, val quest
       return true
     }
   }
+}
+
+internal fun priorAttempts(context: Context, record: SharedPreferences?): JSONArray {
+  val reports = if (record == null) listOfNotNull(LessonReport.read(settings(context)))
+    else LearningRecord.reports(record).filterNot { LearningRecord.flagged(record, it.started) }
+  val history = JSONArray()
+  for (report in reports) for (attempt in report.attempts.asReversed()) {
+    if (attempt.result == "asked") continue
+    history.put(JSONObject().put("item", attempt.item).put("result", attempt.result)
+      .put("reasoningStatus", attempt.reasoningStatus).put("gap", attempt.gap).put("started", report.started))
+    if (history.length() == 24) return history
+  }
+  return history
 }

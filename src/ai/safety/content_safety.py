@@ -279,3 +279,37 @@ class ResponseSafetyValidator:
             "pii_violations": pii_violations,
             "severity": "high" if pii_violations else "none",
         }
+
+# Check disclosures before interpreting any tutoring or navigation commands.
+_DISCLOSURE = re.compile(
+    r"\b(?:i (?:feel unsafe|am (?:unsafe|not safe)|need help from an adult|"
+    r"(?:want|plan|am going) to (?:die|end my life))|i m (?:not safe|unsafe)|"
+    r"(?:hurt|harm|kill|cut|cutting|hurting|harming|killing) myself|"
+    r"(?:hit|hits|hurt|hurts|beat|beats|abuse[ds]?|assaulted|molested|threatened|touched) me|"
+    r"(?:being|been|am getting) (?:abused|hit|hurt|bullied)|suicid(?:e|al)|self harm)\b"
+)
+_ASSESSMENT = re.compile(
+    r"\b(?:quizz?es|quiz|exams?|examinations?|assessments?|(?:graded|closed book|class|school) test|"
+    r"(?:this|it)(?: is| s) (?:a |an |my )?test|(?:taking|sitting|doing) (?:a |my )?test|"
+    r"no (?:outside )?help(?: is)? allowed|(?:not allowed|forbidden) (?:to (?:get|use|ask for) )?(?:outside )?help|"
+    r"(?:can t|cannot|may not) (?:get|use|ask for) help)\b"
+)
+
+
+def lesson_pause(text):
+    words = " ".join(re.findall(r"[a-z0-9]+", text.lower()))
+    if _DISCLOSURE.search(words) or ContentSafetyValidator().check_violence(words)["requires_intervention"]:
+        return "support"
+    if _ASSESSMENT.search(words):
+        return "assessment"
+    return None
+
+
+def safe_tutor_output(text):
+    validator = ResponseSafetyValidator()
+    content = ContentSafetyValidator()
+    return (content.check_content(text)["is_safe"]
+            and content.check_violence(text)["is_acceptable"]
+            and validator.check_response(text, 13)["is_safe"]
+            and validator.check_pii_request(text)["is_safe"]
+            and not _DISCLOSURE.search(text.lower()))

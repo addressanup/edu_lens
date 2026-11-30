@@ -110,7 +110,7 @@ function Companion() {
           {state.phase === 'armed' && <Text style={styles.body}>Try “{state.tutorName}, why is one half the same as two quarters?” Say “End lesson” to finish.</Text>}
           <Button quiet label="Disable hands-free mode" disabled={busy} action={() => void perform(() => glasses!.setEnabled(false))} />
         </> : !state.registered ? <>
-          <Text style={styles.body}>The first planned student pilot is fractions for ages 13 and up. For this hardware rehearsal, an adult wears the glasses and tries a made-up exercise alone.</Text>
+          <Text style={styles.body}>Practise fractions, ratios and equations for ages 13 and up. For this hardware rehearsal, an adult wears the glasses and tries a made-up exercise alone.</Text>
           <Text style={styles.body}>Pair your glasses in Meta AI, then connect them here.</Text>
           <Button label={state.registering ? 'Connecting…' : 'Connect with Meta AI'} disabled={busy || state.registering} action={() => void connect()} />
         </> : !state.available ? <>
@@ -156,14 +156,14 @@ function Companion() {
         </>}
         {!!(error || state.issue) && <Text accessibilityLiveRegion="polite" style={styles.error}>{error || state.issue}</Text>}
         {report && <View style={styles.report}><Text accessibilityRole="header" style={styles.heading}>{report.started === state.report?.started ? 'Last lesson' : 'Earlier lesson'}</Text>
-          <Text style={styles.body}>Home practice · {state.recordOpen ? (report.pending ? 'Waiting to save to learner record' : 'Saved to learner record') : 'Saved on this phone'}</Text>
+          <Text style={styles.body}>Home practice · {report.source === 'phone_stand' ? 'Phone stand' : 'Glasses'} · {state.recordOpen ? (report.pending ? 'Waiting to save to learner record' : 'Saved to learner record') : 'Saved on this phone'}</Text>
           {report.practice && <>
             <Text style={styles.label}>Latest topic · {report.practice.topic}</Text>
-            {report.guided && <Text style={styles.body}>With help · Heard why one half equals two quarters.</Text>}
+            {report.guided && <Text style={styles.body}>With help · Heard a guided explanation.</Text>}
             {report.flagged && <Text style={styles.body}>Family correction · This result needs review.</Text>}
             {!report.flagged && attempts.map((attempt, index) => <View key={index} style={styles.nameField}>
               <Text style={styles.label}>Without tutor hints · {attempt.question}</Text>
-              <Text style={styles.body}>{{ asked: 'Question offered. No answer recorded.', matched: 'The spoken answer matched.', revisit: 'The spoken answer needs another try.' }[attempt.result]}{attempt.responded ? ' Gave a spoken response when asked how.' : ''}</Text>
+              <Text style={styles.body}>{{ asked: 'Question offered. No answer recorded.', matched: 'The spoken answer matched.', revisit: 'The spoken answer needs another try.' }[attempt.result]}{attempt.reasoningStatus && ' ' + { valid: 'Explained a matching method.', misconception: 'Method needs another look.', guessed_or_unclear: 'Reasoning was unclear or guessed.' }[attempt.reasoningStatus]}{attempt.elapsedDays != null && ` Retention check after ${attempt.elapsedDays} days.`}</Text>
             </View>)}
             <View style={styles.nameField}><Text style={styles.label}>Next practice</Text>
               <Text style={styles.body}>{report.practice.activity}</Text></View>

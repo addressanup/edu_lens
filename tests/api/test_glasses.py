@@ -22,7 +22,7 @@ class Provider:
     def __init__(self):
         self.calls = []
         self.closed = threading.Event()
-        self.page_reading = '{"page":"halves_quarters"}'
+        self.page_reading = '{"page":"1/2=2/4"}'
 
     async def stream_lesson(self, question, images, history, system):
         self.calls.append((question, images, history, system))
@@ -262,7 +262,7 @@ def test_fraction_pilot_confirms_page_and_keeps_independent_work_off_provider(ap
             assert CHECKS[0]["question"] in replies[0]["text"] and "six" not in replies[0]["text"].lower()
         assert exchange(ws, 9, "six eighths")[-1]["check"]["result"] == "matched"
         assert "skip" in exchange(ws, 10, "Can I have a hint?")[0]["text"]
-        assert exchange(ws, 11, "I doubled both numbers")[-1]["check"]["responded"]
+        assert exchange(ws, 11, "I doubled both numbers")[-1]["check"]["reasoningStatus"] == "valid"
         assert len(provider.calls) == 1
         ws.send_bytes(VIDEO)
         exchange(ws, 12, "What was the next step?")
@@ -270,16 +270,16 @@ def test_fraction_pilot_confirms_page_and_keeps_independent_work_off_provider(ap
         ws.send_json({"type": "end"})
 
     with client.websocket_connect(URL) as ws:
-        ws.send_json({"type": "start", "lesson": "fractions", "lastItem": 0})
+        ws.send_json({"type": "start", "lesson": "fractions", "lastAttempts": [{"item": 0, "result": "matched", "reasoningStatus": "valid", "started": 86400000}]})
         assert ws.receive_json()["type"] == "ready"
-        assert exchange(ws, 1, "check what I remember")[-1]["check"]["item"] == 1
+        assert exchange(ws, 1, "check what I remember")[-1]["check"]["item"] == 3
         assert exchange(ws, 2, "one")[-1]["check"]["result"] == "revisit"
-        assert not exchange(ws, 3, "skip")[-1]["check"]["responded"]
+        assert exchange(ws, 3, "skip")[-1]["check"]["reasoningStatus"] == "guessed_or_unclear"
 
 
 @pytest.mark.parametrize(("reading", "reply"), [
     ('{"page":"other"}', "This practice lesson"), ('{"page":"unclear"}', "couldn\'t read"),
-    ('{"page":"halves_quarters","other":1}', "couldn\'t read"), ("invalid", "couldn\'t read"),
+    ('{"page":"1/2=2/4","other":1}', "couldn\'t read"), ("invalid", "couldn\'t read"),
 ])
 def test_fraction_page_read_requires_recognized_material(api, reading, reply):
     client, provider = api

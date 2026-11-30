@@ -46,7 +46,7 @@ async def simulated_model(ws: WebSocket):
                 assert max(page.getpixel((80, 51))) < 70 and min(page.getpixel((12, 216))) > 185
             if response["instructions"] == PAGE_READER:
                 assert "half" in question.lower() and "quarters" in question.lower()
-                lines = [{"page": "halves_quarters"}]
+                lines = [{"page": "1/2=2/4"}]
             else:
                 assert "directly to the student" in response["instructions"] and "next step" in question.lower()
                 lines = [{"say": "Splitting both halves gives four equal pieces."}]

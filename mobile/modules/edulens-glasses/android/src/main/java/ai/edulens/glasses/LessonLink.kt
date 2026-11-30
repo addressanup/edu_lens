@@ -13,7 +13,7 @@ import okio.ByteString.Companion.toByteString
 import org.json.JSONObject
 
 /** The server receives the live HEVC stream only between spoken start and end commands. */
-internal class LessonLink(endpoint: String, visuals: Boolean, lastItem: Int?, stage: String?, goal: String?) : AutoCloseable {
+internal class LessonLink(endpoint: String, visuals: Boolean, lastAttempts: org.json.JSONArray, stage: String?, goal: String?, source: String = "glasses") : AutoCloseable {
   companion object {
     private val client = OkHttpClient.Builder().pingInterval(15, TimeUnit.SECONDS).retryOnConnectionFailure(false).build()
   }
@@ -21,7 +21,7 @@ internal class LessonLink(endpoint: String, visuals: Boolean, lastItem: Int?, st
   private val socket = client.newWebSocket(Request.Builder().url(endpoint).build(), object : WebSocketListener() {
     override fun onOpen(webSocket: WebSocket, response: Response) {
       webSocket.send(JSONObject().put("type", "start").put("visuals", visuals).put("lesson", "fractions")
-        .put("lastItem", lastItem).put("stage", stage).put("goal", goal).toString())
+        .put("lastAttempts", lastAttempts).put("source", source).put("stage", stage).put("goal", goal).toString())
     }
     override fun onMessage(webSocket: WebSocket, text: String) {
       val event = runCatching { if (text.length <= 5000) JSONObject(text) else null }.getOrNull()

@@ -12,32 +12,25 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from src.ai.fraction_lesson import CHECKS
+from src.ai.attempts import RecordedCheck, Stamp
 from src.api.glasses import PRACTICE, local_native
 
 router = APIRouter(prefix="/api/v1/learning-record", tags=["Learning record"])
-Stamp = Annotated[int, Field(strict=True, gt=0, lt=2**53)]
 Count = Annotated[int, Field(strict=True, ge=0, le=1_000_000)]
-
-
-class Check(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    item: int = Field(ge=0, lt=len(CHECKS))
-    result: Literal["asked", "matched", "revisit"]
-    responded: bool = False
 
 
 class PracticeEntry(BaseModel):
     model_config = ConfigDict(extra="forbid")
     started: Stamp
+    source: Literal["glasses", "phone_stand"] = "glasses"
     seconds: Count
     questions: Count
     answers: Count
     cues: Count
     practice: str | None = None
     guided: bool = False
-    check: Check | None = None
-    attempts: list[Check] | None = Field(default=None, max_length=100)
+    check: RecordedCheck | None = None
+    attempts: list[RecordedCheck] | None = Field(default=None, max_length=100)
 
     @field_validator("practice")
     @classmethod

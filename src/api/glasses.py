@@ -14,11 +14,17 @@ from pathlib import Path
 import av
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 
+from pydantic import Field, TypeAdapter
+from typing import Annotated
+
+from src.ai.attempts import PriorAttempt
+from src.ai.safety.content_safety import lesson_pause, safe_tutor_output
 from src.ai.fraction_lesson import FractionLesson, read_fraction_page
 from src.ai.realtime_lesson import LLMMessage
 from src.ai.realtime_lesson import RealtimeLesson
 
 router = APIRouter(prefix="/api/v1/glasses", tags=["Tutoring"])
+HISTORY = TypeAdapter(Annotated[list[PriorAttempt], Field(max_length=24)])
 MAX_CHUNK = 512 * 1024
 MAX_PIXELS = 1920 * 1080
 FRAME_LIFETIME = 4.0
@@ -148,7 +154,9 @@ async def deliver_fraction(ws, turn, reply, visuals):
                                 "equivalentBars": True, "lines": ["1/2 = 2/4"]})
     done = {"type": "done", "id": turn}
     if reply["guided"]:
-        done.update(practice="equivalent_fractions", guided=True)
+        done["guided"] = True
+    if reply["practice"]:
+        done["practice"] = reply["practice"]
     if reply["check"] is not None:
         done["check"] = reply["check"]
     await ws.send_json(done)
@@ -167,6 +175,10 @@ async def teach(ws, llm, turn, question, next_view, history, visuals, awaiting_p
         if event["type"] == "practice":
             practice = event["topic"]
             return
+        if event["type"] == "say" and not safe_tutor_output(event["text"]):
+            raise ValueError("Unsafe narration")
+        if event["type"] == "visual" and not safe_tutor_output(" ".join([event["title"], *event["lines"]])):
+            raise ValueError("Unsafe cue")
         if event["type"] == "say" and len(spoken) < 4:
             spoken.append(event["text"])
         elif event["type"] == "visual" and not shown:
@@ -202,10 +214,8 @@ async def teach(ws, llm, turn, question, next_view, history, visuals, awaiting_p
                 return
             prompt = TEACH + (VISUAL if visuals else "The glasses have no active display. Omit visual cues.")
             if lesson is not None:
-                prompt += (" This is guided home practice about why one half equals two quarters. "
-                           "Answer a follow-up about that example. For a different subject, explain that "
-                           "this pilot covers equivalent fractions. An independent question starts when "
-                           "the wearer says 'my turn'. Never score an attempt or give its answer.")
+                prompt += (f" This is guided math practice on the confirmed example {lesson.page}. "
+                           "Stay with that problem. Never score an independent attempt or give its answer.")
                 if lesson.stage:
                     prompt += f" The family selected {lesson.stage.lower()}."
                 if lesson.goal:
@@ -231,7 +241,7 @@ async def teach(ws, llm, turn, question, next_view, history, visuals, awaiting_p
             LLMMessage(role="assistant", text=" ".join(spoken)),
         )
         done = {"type": "done", "id": turn}
-        if practice and (lesson is None or practice == "equivalent_fractions"):
+        if practice and (lesson is None or practice in ("equivalent_fractions", "algebraic_fractions", "ratios", "equations")):
             done["practice"] = practice
         await ws.send_json(done)
     except WebSocketDisconnect:
@@ -274,11 +284,13 @@ async def live_lesson(ws: WebSocket, tutor=Depends(lesson_tutor)):
         async with asyncio.timeout(10):
             opening = await ws.receive()
         raw = opening.get("text") or ""
-        config = json.loads(raw) if len(raw) <= 512 else None
+        config = json.loads(raw) if len(raw) <= 8192 else None
         if not isinstance(config, dict) or config.get("type") != "start":
             raise ValueError("Missing start")
         visuals = config.get("visuals") is True
-        lesson = FractionLesson(config.get("lastItem"), config.get("stage"), config.get("goal")) if config.get("lesson") == "fractions" else None
+        previous = HISTORY.validate_python(config.get("lastAttempts", []))
+        guard = FractionLesson([p.model_dump() for p in previous], config.get("stage"), config.get("goal"))
+        lesson = guard if config.get("lesson") in ("fractions", "math") else None
         if tutor is None and lesson is None:
             await ws.send_json({"type": "error", "text": "The glasses tutor is unavailable. Configure the OpenAI key on the lesson server."})
             await ws.close(code=1013)
@@ -322,6 +334,11 @@ async def live_lesson(ws: WebSocket, tutor=Depends(lesson_tutor)):
                         or not 0 < len(question.strip()) <= 1000):
                     raise ValueError("Invalid question")
                 last_turn = turn
+                paused = guard.pause(lesson_pause(question))
+                if paused:
+                    history.clear()
+                    await deliver_fraction(ws, turn, paused, False)
+                    continue
                 next_view = asyncio.get_running_loop().create_future()
                 task = asyncio.create_task(teach(ws, tutor, turn, question.strip(),
                                                  next_view, history, visuals, awaiting_playback, lesson))
