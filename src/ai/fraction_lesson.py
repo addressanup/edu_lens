@@ -43,6 +43,25 @@ def page_skill(page):
     return None
 
 
+def guided_step(page, skill):
+    if page == "1/2=2/4":
+        return "Imagine one bar with half shaded. Cut each half in two. The shaded part now covers two of four equal pieces."
+    if skill in {"linear", "two_step"}:
+        left, _ = page.split("=")
+        term = re.search(r"([+-])(\d+)$", left)
+        if term:
+            action = f"subtract {term[2]} from" if term[1] == "+" else f"add {term[2]} to"
+            return f"For {page}, {action} both sides first. What term is left on the x side?"
+        return f"For {page}, divide both sides by the coefficient of x. How can you check the result?"
+    if "=" in page:
+        left, right = page.split("=")
+        if skill in {"fractions", "algebraic"}:
+            first, second = left.split("/")[1], right.split("/")[1]
+            return f"For {page}, how does the denominator change from {first} to {second}? Apply that factor to the numerator too."
+        return f"For {page}, compare corresponding quantities in the two ratios. Which pair gives you the scale factor?"
+    return f"For {page}, try an equivalent form. {GUIDANCE[skill]}"
+
+
 async def read_fraction_page(tutor, question, images):
     text = ""
     async with aclosing(tutor.stream_lesson(question, images, [], PAGE_READER)) as stream:
@@ -95,6 +114,8 @@ def score_answer(question, check):
 
 def reasoning_status(question, check):
     words = numbers(question.lower()).replace("’", "'")
+    if re.search(r"\b(?:not|never|didn.t) (?:double|triple|multiply|divide|add|subtract)", words):
+        return "guessed_or_unclear"
     if re.search(r"\b(?:guess\w*|skip|pass|no idea|don.t know|do not know)\b", words):
         return "guessed_or_unclear"
     if check["skill"] in {"fractions", "ratio", "algebraic"}:
@@ -111,10 +132,10 @@ def reasoning_status(question, check):
             return "misconception"
         valid = both and scale
     else:
-        operation = {"add": r"add(?:ed)?", "subtract": r"subtract(?:ed)?", "divide": r"divid(?:e|ed)(?: by)?"}
+        operation = {"add": r"add(?:ed)?", "subtract": r"subtract(?:ed)?", "divide": r"divid(?:e|ed)(?: both sides)? by"}
         inverse = re.search(rf"\b{operation[check['inverse']]} {check['operand']}\b", words)
         second = (not check.get("divisor") or re.search(rf"\bdivid(?:e|ed)(?: (?:both sides|it))? by {check.get('divisor')}\b", words))
-        valid = inverse and second
+        valid = inverse and second and (not check.get("divisor") or inverse.start() < second.start())
         if not valid and re.search(r"\b(?:added|divided|subtracted|multiplied)\b", words):
             return "misconception"
     return "valid" if valid else "guessed_or_unclear"
@@ -138,19 +159,25 @@ class FractionLesson:
         for attempt in sorted(last_attempts or [], key=lambda a: a["started"], reverse=True):
             if attempt["result"] != "asked":
                 latest.setdefault(CHECKS[attempt["item"]]["skill"], attempt)
-        # Revisit the newest unresolved skill before a successful skill.
-        for entry in sorted(latest.values(), key=lambda a: a["result"] == "matched" and a.get("reasoningStatus") == "valid"):
+        # Pick an unresolved skill first, then a skill due for retention, then recent practice.
+        now = int(time.time() * 1000)
+        def priority(entry):
+            if entry["result"] != "matched" or entry.get("reasoningStatus") != "valid":
+                return 0
+            return 1 if now - entry["started"] >= 3 * 86400000 else 2
+
+        if latest:
+            entry = min(latest.values(), key=priority)
             self.prior = entry
             self.item = entry["item"]
             self.skill = CHECKS[self.item]["skill"]
             self.page = EXAMPLES[self.skill]
-            days = max(0, (int(time.time() * 1000) - entry["started"]) // 86400000)
+            days = max(0, (now - entry["started"]) // 86400000)
             if entry["result"] == "revisit" or entry.get("reasoningStatus") != "valid":
                 self.plan = "review"
             elif days >= 3:
                 self.plan = "retention"
                 self.elapsed = days
-            break
 
     @staticmethod
     def reply(*speech, visual=False, guided=False, check=None, practice=None):
@@ -197,7 +224,7 @@ class FractionLesson:
                 speech += " Say which operation you used and why it preserves equality."
             self.plan = "parallel"
         else:
-            speech = (f"For {self.page}, {GUIDANCE[self.skill][0].lower()}{GUIDANCE[self.skill][1:]}")
+            speech = guided_step(self.page, self.skill)
         return self.reply(speech, "Say “my turn” to try a new question without hints.",
                           visual=self.page == "1/2=2/4", guided=True, practice=TOPICS[self.skill])
 

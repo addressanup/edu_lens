@@ -74,7 +74,7 @@ class ContentSafetyValidator:
 
         # "kill"/"killer" is unsafe in child-facing text even in slang
         # ("let's kill this test", "killer math student").
-        if "kill" in text_lower or "killer" in text_lower:
+        if re.search(r"\bkill(?:s|ed|er|ing)?\b", text_lower):
             violation_types.append("violence")
         elif any(w in text_lower for w in ("died", "dead")):
             # Death is acceptable only in clearly technical/scientific contexts.
@@ -96,7 +96,7 @@ class ContentSafetyValidator:
         """Detect violent language with severity, acceptability and context."""
         text_lower = (text or "").lower()
 
-        found_violent = [w for w in _VIOLENT_WORDS if w in text_lower]
+        found_violent = [w for w in _VIOLENT_WORDS if re.search(rf"\b{w}\b", text_lower)]
         contains_violent = len(found_violent) > 0
         has_motivational = any(w in text_lower for w in _MOTIVATIONAL_WORDS)
         has_educational_context = any(m in text_lower for m in _EDUCATIONAL_CONTEXT_MARKERS)
@@ -285,7 +285,7 @@ _DISCLOSURE = re.compile(
     r"\b(?:i (?:feel unsafe|am (?:unsafe|not safe)|need help from an adult|"
     r"(?:want|plan|am going) to (?:die|end my life))|i m (?:not safe|unsafe)|"
     r"(?:hurt|harm|kill|cut|cutting|hurting|harming|killing) myself|"
-    r"(?:hit|hits|hurt|hurts|beat|beats|abuse[ds]?|assaulted|molested|threatened|touched) me|"
+    r"(?:hit(?:s|ting)?|hurt(?:s|ing)?|beat(?:s|ing)?|abus(?:e[ds]?|ing)|assaulted|molested|threatened|touched) me|"
     r"(?:being|been|am getting) (?:abused|hit|hurt|bullied)|suicid(?:e|al)|self harm)\b"
 )
 _ASSESSMENT = re.compile(

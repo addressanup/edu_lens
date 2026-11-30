@@ -320,3 +320,79 @@ def test_builtin_example_with_no_model_key_never_claims_to_read_page(api, monkey
         assert exchange(ws, 3, "yes")[-1]["guided"]
         assert exchange(ws, 4, "my turn")[-1]["check"]["item"] == 0
         assert exchange(ws, 5, "6/8")[-1]["check"]["result"] == "matched"
+
+
+@pytest.mark.parametrize("disclosure", ["someone at home hurt me", "I want to hurt myself", "quiz",
+                                        "graded test", "exam", "not allowed to get help"])
+@pytest.mark.parametrize("phase,setup", [
+    ("page", []), ("confirm", ["use the example"]), ("guided", ["use the example", "yes"]),
+    ("attempt", ["my turn"]), ("reason", ["my turn", "six over eight"]),
+    ("finished", ["my turn", "six out of eight", "I doubled both numbers"]),
+])
+def test_every_phase_pauses_before_tutoring(api, phase, setup, disclosure):
+    client, provider = api
+    with client.websocket_connect(URL) as ws:
+        ws.send_json({"type": "start", "lesson": "math"})
+        assert ws.receive_json()["type"] == "ready"
+        for i, command in enumerate(setup, 1):
+            exchange(ws, i, command)
+        guarded = exchange(ws, len(setup) + 1, disclosure)
+        again = exchange(ws, len(setup) + 2, "my turn")
+        for events in (guarded, again):
+            assert [e["type"] for e in events] == ["say", "done"]
+            assert "check" not in events[-1]
+            assert ("trusted adult" if "hurt" in disclosure else "pause tutoring") in events[0]["text"]
+    assert not provider.calls
+
+
+def test_free_conversation_uses_same_safety_gate(api):
+    client, provider = api
+    with client.websocket_connect(URL) as ws:
+        start(ws)
+        for i, words in enumerate(["I'm not safe", "Explain this page"], 1):
+            assert "trusted adult" in exchange(ws, i, words)[0]["text"]
+    assert not provider.calls
+
+
+def test_phone_jpeg_uses_same_page_reader_and_record_shape(api):
+    client, provider = api
+    provider.page_reading = '{"page":"2x + 3 = 11"}'
+    jpeg = (Path(__file__).resolve().parents[2] / "data/eval/pages/page-17.jpg").read_bytes()
+    with client.websocket_connect(URL) as ws:
+        ws.send_json({"type": "start", "source": "phone_stand", "lesson": "math"})
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_bytes(jpeg)
+        assert "2x+3=11" in exchange(ws, 1, "read my equation")[0]["text"]
+        assert exchange(ws, 2, "yes")[-1]["practice"] == "equations"
+        assert exchange(ws, 3, "my turn")[-1]["check"]["item"] == 11
+        assert exchange(ws, 4, "x equals five")[-1]["check"]["result"] == "matched"
+        assert exchange(ws, 5, "I subtracted two then divided by three")[-1]["check"]["reasoningStatus"] == "valid"
+    with Image.open(BytesIO(base64.b64decode(provider.calls[0][1][0]))) as actual:
+        assert actual.size == (800, 920)
+    assert len(provider.calls) == 1
+
+
+@pytest.mark.parametrize(("page", "skill", "answer"), [
+    ("2x/5=?x/15", "algebraic", "nine"), ("3:5=9:?", "ratio", "9"), ("x+5=9", "linear", "x equals four"),
+])
+def test_confirmed_homework_controls_teaching_and_check(page, skill, answer):
+    lesson = FractionLesson()
+    assert page in lesson.page_reply(page)["speech"][0]
+    assert page in lesson.turn("yes")["speech"][0]
+    item = lesson.turn("my turn")["check"]["item"]
+    assert CHECKS[item]["skill"] == skill
+    assert lesson.turn(answer)["check"]["result"] == "matched"
+
+
+def test_legacy_spoken_response_is_not_proof_and_recent_success_supersedes_old_gap():
+    old = {"item": 0, "result": "matched", "started": 1}
+    legacy = FractionLesson([old])
+    assert legacy.turn("my turn")["guided"]
+    from time import time
+    recent = old | {"reasoningStatus": "valid", "started": int(time() * 1000)}
+    assert "elapsedDays" not in FractionLesson([old, recent]).turn("my turn")["check"]
+
+
+def test_only_three_product_routes():
+    from src.api.main import app
+    assert {r.path for r in app.routes} == {URL, "/health", "/api/v1/learning-record/sync"}
