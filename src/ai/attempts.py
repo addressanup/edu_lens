@@ -24,5 +24,5 @@ class PriorAttempt(Attempt):
 
 class RecordedCheck(Attempt):
     # Older records only tracked whether someone spoke. It is never evidence of understanding.
-    responded: bool = False
+    responded: bool | None = None
     elapsedDays: int | None = Field(default=None, ge=0, le=100000)

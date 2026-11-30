@@ -90,7 +90,7 @@ def sync(changes: Changes, request: Request, authorization: str = Header(default
                 accepted = True
             for entry in changes.entries:
                 db.execute("INSERT OR IGNORE INTO practice(owner, started, entry) VALUES (?,?,?)",
-                           (owner, entry.started, entry.model_dump_json()))
+                           (owner, entry.started, entry.model_dump_json(exclude_none=True)))
             for stamp in changes.flagged:
                 db.execute("UPDATE practice SET flagged=1 WHERE owner=? AND started=? AND entry IS NOT NULL", (owner, stamp))
             for stamp in changes.removed:

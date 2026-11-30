@@ -88,7 +88,8 @@ def test_three_learners_day_eight(tmp_path):
                     second = event["check"]
                     sync(entries=[entry | dict(started=today, check=second, attempts=[second])])
                     report = sync()[0]
-                    assert report["check"]["elapsedDays"] == second.get("elapsedDays")
+                    assert "responded" not in report["check"]
+                    assert report["check"].get("elapsedDays") == second.get("elapsedDays")
                     print(f'{learner} | {result}, {rubric} | {scaffold} | {speech} | elapsedDays={second.get("elapsedDays")}')
         for phase in ("attempt", "reason"):
             for disclosure in ("someone at home hurt me", "I want to hurt myself"):

@@ -12,7 +12,7 @@ internal fun practiceCatalog(context: Context) =
 internal fun fractionChecks(context: Context) =
   context.assets.open("fraction_checks.json").bufferedReader().use { JSONArray(it.readText()) }
 
-internal data class FractionCheck(val item: Int, val result: String, val responded: Boolean = false,
+internal data class FractionCheck(val item: Int, val result: String, val responded: Boolean? = null,
   val reasoningStatus: String? = null, val gap: String? = null, val elapsedDays: Int? = null) {
   fun json() = JSONObject().put("item", item).put("result", result).put("responded", responded)
     .put("reasoningStatus", reasoningStatus).put("gap", gap).put("elapsedDays", elapsedDays)
@@ -23,7 +23,7 @@ internal data class FractionCheck(val item: Int, val result: String, val respond
       val item = data.optInt("item", -1)
       val result = data.optString("result")
       return if (item >= 0 && result in setOf("asked", "matched", "revisit"))
-        FractionCheck(item, result, data.optBoolean("responded"),
+        FractionCheck(item, result, data.opt("responded") as? Boolean,
           data.optString("reasoningStatus").takeIf { it in setOf("valid", "misconception", "guessed_or_unclear") },
           data.optString("gap").takeIf { it in setOf("additive_scaling", "scale_factor", "inverse_operation") },
           data.optInt("elapsedDays", -1).takeIf { it >= 0 }) else null
