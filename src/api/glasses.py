@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 from pydantic import Field, TypeAdapter
 from typing import Annotated
 
+from src.ai.telemetry import metrics
 from src.ai.attempts import PriorAttempt
 from src.ai.safety.content_safety import lesson_pause, safe_tutor_output
 from src.ai.fraction_lesson import FractionLesson, read_fraction_page
@@ -176,7 +177,7 @@ async def deliver_fraction(ws, turn, reply, visuals):
     await ws.send_json(done)
 
 
-async def teach(ws, llm, turn, question, next_view, history, visuals, awaiting_playback, lesson=None):
+async def teach(ws, llm, turn, question, next_view, history, visuals, awaiting_playback, lesson, started):
     spoken = []
     shown = False
     practice = None
@@ -264,6 +265,9 @@ async def teach(ws, llm, turn, question, next_view, history, visuals, awaiting_p
         with suppress(WebSocketDisconnect, RuntimeError):
             await ws.send_json({"type": "notice", "id": turn, "text": "I couldn't finish that explanation. Please ask again."})
 
+    finally:
+        metrics.record_turn((time.perf_counter() - started) * 1000)
+
 
 def local_native(ws):
     try:
@@ -350,15 +354,17 @@ async def live_lesson(ws: WebSocket, tutor=Depends(lesson_tutor)):
                 if (type(turn) is not int or turn <= last_turn or not isinstance(question, str)
                         or not 0 < len(question.strip()) <= 1000):
                     raise ValueError("Invalid question")
+                started = time.perf_counter()
                 last_turn = turn
                 paused = guard.pause(lesson_pause(question))
                 if paused:
                     history.clear()
                     await deliver_fraction(ws, turn, paused, False)
+                    metrics.record_turn((time.perf_counter() - started) * 1000)
                     continue
                 next_view = asyncio.get_running_loop().create_future()
                 task = asyncio.create_task(teach(ws, tutor, turn, question.strip(),
-                                                 next_view, history, visuals, awaiting_playback, lesson))
+                                                 next_view, history, visuals, awaiting_playback, lesson, started))
                 if view.deliver_to(next_view):
                     next_view = None
         if message["type"] != "websocket.disconnect":

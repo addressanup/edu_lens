@@ -6,7 +6,7 @@ import pytest
 from websockets.asyncio.server import serve
 
 from src.ai.realtime_lesson import LLMMessage
-from src.ai.realtime_lesson import MODEL, REALTIME_URL, RealtimeLesson
+from src.ai.realtime_lesson import MODEL, RealtimeLesson
 from src.api.glasses import TEACH
 
 
@@ -37,7 +37,7 @@ async def test_two_questions_share_a_connection_with_only_selected_images_and_he
 
     async with serve(model, "127.0.0.1", 0) as server:
         port = server.sockets[0].getsockname()[1]
-        assert REALTIME_URL == f"wss://api.openai.com/v1/realtime?model={MODEL}"
+        assert RealtimeLesson("fixture").url == f"wss://api.openai.com/v1/realtime?model={MODEL}"
         async with aclosing(RealtimeLesson("fixture", f"ws://127.0.0.1:{port}/v1/realtime?model={MODEL}")) as tutor:
             history = []
             for question in ["How can I help?", "What comes next?"]:
@@ -97,3 +97,28 @@ async def test_unfinished_turn_closes_model_connection_and_next_turn_recovers(en
             await asyncio.wait_for(closed.wait(), 1)
             assert [chunk async for chunk in tutor.stream_lesson("New question", [], [], TEACH)] == []
     assert len(calls) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("model", "expected_usd"), [("gpt-realtime-2.1", .0017672), ("gpt-realtime-2.1-mini", .0002074)])
+async def test_model_and_billable_usage_flow_into_anonymous_health(monkeypatch, model, expected_usd):
+    from src.api.main import health
+    monkeypatch.setenv("EDULENS_REALTIME_MODEL", model)
+    assert health()["glasses_model"] == model
+    usage = {"input_tokens": 150, "output_tokens": 50,
+             "input_token_details": {"text_tokens": 100, "image_tokens": 50, "cached_tokens": 22,
+                                      "cached_tokens_details": {"text_tokens": 18, "image_tokens": 4}}}
+    async def model_endpoint(ws):
+        await ws.recv()
+        await ws.send(json.dumps({"type": "response.done", "response": {"status": "completed", "usage": usage}}))
+    before = health()["telemetry"]
+    async with serve(model_endpoint, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        async with aclosing(RealtimeLesson("local-fixture", f"ws://127.0.0.1:{port}")) as tutor:
+            assert RealtimeLesson("unused").url.endswith("model=" + model)
+            assert [part async for part in tutor.stream_lesson("private query", [], [], TEACH)] == []
+    after = health()["telemetry"]
+    assert after["providerCalls"] - before["providerCalls"] == 1
+    assert after["pricedTokens"] - before["pricedTokens"] == 200
+    assert after["estimatedUsd"] - before["estimatedUsd"] == pytest.approx(expected_usd)
+    assert "private query" not in json.dumps(after)
