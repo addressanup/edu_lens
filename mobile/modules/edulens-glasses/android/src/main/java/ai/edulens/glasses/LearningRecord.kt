@@ -115,13 +115,7 @@ internal object LearningRecord {
         }
       } catch (e: IOException) { throw IllegalStateException("Cannot reach the record server. This phone keeps its pending work.", e) }
       synchronized(this@LearningRecord) {
-        private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-  fun syncPending(context: Context) {
-    if (signedIn()) syncScope.launch {
-      try { refresh(context) } catch (_: Exception) { /* The journal retains the pending save. */ }
-    }
-  }
-  val updates = prefs.edit()
+        val updates = prefs.edit()
         updates.putString("profile", response.optJSONObject("profile")?.toString())
         val acknowledging = changes.filter { prefs.getString(it.key, null) == it.value }.mapTo(mutableSetOf()) { it.key }
         acknowledging.forEach { updates.remove(it) }
