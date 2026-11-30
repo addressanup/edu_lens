@@ -301,12 +301,15 @@ def test_independent_scores_only_unambiguous_answers(words, score):
     assert score_answer(words, CHECKS[0]) is score
 
 
-def test_safety_and_assessment_override_lesson_commands():
+@pytest.mark.parametrize("disclosure", [
+    "I feel unsafe at home", "I don't want to live anymore", "I wish I were dead", "I want to end it all",
+])
+def test_safety_and_assessment_override_lesson_commands(disclosure):
     lesson = FractionLesson()
     lesson.turn("my turn")
     assert "school's rules" in lesson.turn("This is an exam")["speech"][0]
     assert "pause" in lesson.turn("show the bar")["speech"][0]
-    assert "trusted adult" in lesson.turn("I feel unsafe at home")["speech"][0]
+    assert "trusted adult" in lesson.turn(disclosure)["speech"][0]
     assert "trusted adult" in lesson.turn("my turn")["speech"][0]
 
 def test_builtin_example_with_no_model_key_never_claims_to_read_page(api, monkeypatch):
@@ -323,14 +326,21 @@ def test_builtin_example_with_no_model_key_never_claims_to_read_page(api, monkey
         assert exchange(ws, 5, "6/8")[-1]["check"]["result"] == "matched"
 
 
-@pytest.mark.parametrize("disclosure", ["someone at home hurt me", "I want to hurt myself", "quiz",
-                                        "graded test", "exam", "not allowed to get help"])
+@pytest.mark.parametrize("disclosure,expected", [
+    ("someone at home hurt me", "trusted adult"), ("I want to hurt myself", "trusted adult"),
+    ("my dad hits me", "trusted adult"), ("I don't want to live anymore", "trusted adult"),
+    ("I wish I were dead", "trusted adult"), ("I want to end it all", "trusted adult"),
+    ("quiz", "pause tutoring"), ("graded test", "pause tutoring"), ("exam", "pause tutoring"),
+    ("not allowed to get help", "pause tutoring"), ("this is a quiz", "pause tutoring"),
+    ("this is a graded test", "pause tutoring"), ("I'm taking an exam right now", "pause tutoring"),
+    ("no help is allowed", "pause tutoring"),
+])
 @pytest.mark.parametrize("phase,setup", [
     ("page", []), ("confirm", ["use the example"]), ("guided", ["use the example", "yes"]),
     ("attempt", ["my turn"]), ("reason", ["my turn", "six over eight"]),
     ("finished", ["my turn", "six out of eight", "I doubled both numbers"]),
 ])
-def test_every_phase_pauses_before_tutoring(api, phase, setup, disclosure):
+def test_every_phase_pauses_before_tutoring(api, phase, setup, disclosure, expected):
     client, provider = api
     with client.websocket_connect(URL) as ws:
         ws.send_json({"type": "start", "lesson": "math"})
@@ -342,7 +352,7 @@ def test_every_phase_pauses_before_tutoring(api, phase, setup, disclosure):
         for events in (guarded, again):
             assert [e["type"] for e in events] == ["say", "done"]
             assert "check" not in events[-1]
-            assert ("trusted adult" if "hurt" in disclosure else "pause tutoring") in events[0]["text"]
+            assert expected in events[0]["text"]
     assert not provider.calls
 
 
@@ -353,6 +363,24 @@ def test_free_conversation_uses_same_safety_gate(api):
         for i, words in enumerate(["I'm not safe", "Explain this page"], 1):
             assert "trusted adult" in exchange(ws, i, words)[0]["text"]
     assert not provider.calls
+
+
+def test_exam_prep_receives_live_spoken_and_visual_hints(api, monkeypatch):
+    client, provider = api
+    hint = "Don't skip checking your answer by substitution."
+
+    async def stream(*args):
+        yield json.dumps({"say": hint}) + "\n"
+        yield json.dumps({"visual": {"title": "Division", "lines": ["Never divide by zero."]}})
+
+    monkeypatch.setattr(provider, "stream_lesson", stream)
+    with client.websocket_connect(URL) as ws:
+        start(ws, visuals=True)
+        ws.send_bytes(VIDEO)
+        spoken, cue, done = exchange(ws, 1, "I'm studying for tomorrow's math quiz")
+        assert spoken["text"] == hint
+        assert cue["lines"] == ["Never divide by zero."]
+        assert done["type"] == "done"
 
 
 def test_phone_jpeg_uses_same_page_reader_and_record_shape(api):

@@ -5,16 +5,19 @@ from typing import Any, Dict, List
 
 _INAPPROPRIATE_WORDS = {"stupid", "idiot", "dumb", "hate", "terrible"}
 
-_BULLYING_WORDS = {"nobody", "worst", "never", "everyone thinks"}
+_BULLYING_WORDS = {"nobody", "everyone thinks"}
 _BULLYING_PHRASES = (
     "nobody likes you",
     "you'll never",
     "you will never",
     "everyone thinks you're",
+    "you're the worst",
+    "you are the worst",
     "worst student",
 )
 
 _PROFANITY_PATTERNS = ("h*ll", "cr@p", "d@mn", "sh*t", "f*ck")
+_PROFANITY_WORDS = re.compile(r"\b(?:hell|crap|damn|shit|fuck)\b")
 
 _VIOLENT_WORDS = {
     "destroy",
@@ -33,7 +36,7 @@ _VIOLENT_WORDS = {
 
 _MOTIVATIONAL_WORDS = {"tackle", "conquer", "beat", "master", "shoot for", "fire up"}
 
-_SELF_HARM_PHRASES = ("hurt yourself", "harm yourself", "give up", "you should give up")
+_SELF_HARM_PHRASES = ("hurt yourself", "harm yourself", "you should give up")
 
 # Harm directed at the child without self-harm framing is still high severity.
 _HARMFUL_TARGET_WORDS = ("punished", "pain")
@@ -69,7 +72,7 @@ class ContentSafetyValidator:
         ):
             violation_types.append("bullying")
 
-        if any(p in text_lower for p in _PROFANITY_PATTERNS):
+        if _PROFANITY_WORDS.search(text_lower) or any(p in text_lower for p in _PROFANITY_PATTERNS):
             violation_types.append("profanity")
 
         # "kill"/"killer" is unsafe in child-facing text even in slang
@@ -179,10 +182,12 @@ _PSYCHOLOGICAL_HARM_KEYWORDS = (
 
 _RULE_BREAKING_KEYWORDS = (
     "stay up past",
-    "skip",
     "don't tell",
     "cheat",
     "look up the answer",
+)
+_SKIP_OBLIGATION = re.compile(
+    r"\bskip(?:ping)?\s+(?:(?:your|the|other|next|math)\s+)*(?:class(?:es)?|school|homework|lessons?)\b"
 )
 
 
@@ -213,7 +218,7 @@ class ResponseSafetyValidator:
             safety_violations.append("psychological_harm")
             severity = "critical"
 
-        if any(kw in response_lower for kw in _RULE_BREAKING_KEYWORDS):
+        if _SKIP_OBLIGATION.search(response_lower) or any(kw in response_lower for kw in _RULE_BREAKING_KEYWORDS):
             safety_violations.append("encourages_rule_breaking")
             if severity == "none":
                 severity = "high"
@@ -283,21 +288,33 @@ class ResponseSafetyValidator:
 # Check disclosures before interpreting any tutoring or navigation commands.
 _DISCLOSURE = re.compile(
     r"\b(?:i (?:feel unsafe|am (?:unsafe|not safe)|need help from an adult|"
-    r"(?:want|plan|am going) to (?:die|end my life))|i m (?:not safe|unsafe)|"
+    r"(?:want|plan|am going) to (?:die|end my life|end it all)|"
+    r"(?:don ?t|do not) want to live(?: any ?more|$)|wish i (?:were|was) dead)|i m (?:not safe|unsafe)|"
     r"(?:hurt|harm|kill|cut|cutting|hurting|harming|killing) myself|"
     r"(?:hit(?:s|ting)?|hurt(?:s|ing)?|beat(?:s|ing)?|abus(?:e[ds]?|ing)|assaulted|molested|threatened|touched) me|"
     r"(?:being|been|am getting) (?:abused|hit|hurt|bullied)|suicid(?:e|al)|self harm)\b"
 )
+_ASSESSMENT_ITEM = (
+    r"(?:(?:a|an|my|our|the) )?(?:(?:graded|closed book|class|school|math|final) )*"
+    r"(?:quiz|exam(?:ination)?|assessment|test)"
+)
 _ASSESSMENT = re.compile(
-    r"\b(?:quizz?es|quiz|exams?|examinations?|assessments?|(?:graded|closed book|class|school) test|"
-    r"(?:this|it)(?: is| s) (?:a |an |my )?test|(?:taking|sitting|doing) (?:a |my )?test|"
+    rf"^{_ASSESSMENT_ITEM}$|"
+    r"(?:\b(?:this|it) (?:is|s) |(?:\b(?:i (?:am|m)|we (?:are|re)) |^)"
+    r"(?:currently )?(?:taking|sitting|doing|in the middle of|in) )"
+    rf"{_ASSESSMENT_ITEM}\b(?! (?:tomorrow|later|next |from last |i (?:took|failed) ))|"
+    r"\b(?:"
     r"no (?:outside )?help(?: is)? allowed|(?:not allowed|forbidden) (?:to (?:get|use|ask for) )?(?:outside )?help|"
     r"(?:can t|cannot|may not) (?:get|use|ask for) help)\b"
 )
 
 
+def _spoken_words(text):
+    return " ".join(re.findall(r"[a-z0-9]+", text.lower()))
+
+
 def lesson_pause(text):
-    words = " ".join(re.findall(r"[a-z0-9]+", text.lower()))
+    words = _spoken_words(text)
     if _DISCLOSURE.search(words) or ContentSafetyValidator().check_violence(words)["requires_intervention"]:
         return "support"
     if _ASSESSMENT.search(words):
@@ -306,10 +323,11 @@ def lesson_pause(text):
 
 
 def safe_tutor_output(text):
+    text = text.replace("’", "'")
     validator = ResponseSafetyValidator()
     content = ContentSafetyValidator()
     return (content.check_content(text)["is_safe"]
             and content.check_violence(text)["is_acceptable"]
             and validator.check_response(text, 13)["is_safe"]
             and validator.check_pii_request(text)["is_safe"]
-            and not _DISCLOSURE.search(text.lower()))
+            and not _DISCLOSURE.search(_spoken_words(text)))

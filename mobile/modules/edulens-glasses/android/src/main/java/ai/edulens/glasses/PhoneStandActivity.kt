@@ -10,6 +10,7 @@ import android.os.SystemClock
 import android.speech.*
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.view.SurfaceView
 import android.view.WindowManager
 import android.widget.*
 import kotlinx.coroutines.*
@@ -43,6 +44,8 @@ class PhoneStandActivity : Activity() {
     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 32, 32, 32) }
     status = TextView(this).apply { text = "Point the rear camera at your worksheet. Connecting…" }
+    val preview = SurfaceView(this).apply { contentDescription = "Live worksheet camera preview" }
+    layout.addView(preview, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
     query = EditText(this).apply { hint = "Ask a question or enter your answer"; setSingleLine() }
     send = Button(this).apply { text = "Send"; isEnabled = false; setOnClickListener { ask(query.text.toString()) } }
     listen = Button(this).apply { text = "Speak"; isEnabled = false; setOnClickListener { startListening() } }
@@ -68,7 +71,7 @@ class PhoneStandActivity : Activity() {
           profile?.optString("stage"), profile?.optString("goal"), "phone_stand")
         wire = link
         check(withTimeout(10000) { link.events.receive() }.optString("type") == "ready")
-        camera = PhoneStandCamera(this@PhoneStandActivity, { bytes ->
+        camera = PhoneStandCamera(preview, { bytes ->
           link.frame(bytes)
           if (!active) {
             started = System.currentTimeMillis()

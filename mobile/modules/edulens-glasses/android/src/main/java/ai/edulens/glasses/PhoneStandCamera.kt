@@ -1,77 +1,147 @@
 package ai.edulens.glasses
 
 import android.annotation.SuppressLint
-import android.content.Context
 import android.graphics.ImageFormat
 import android.hardware.camera2.*
 import android.media.ImageReader
 import android.os.Handler
 import android.os.Looper
+import android.view.Surface
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.view.View
 import java.nio.ByteBuffer
+import kotlin.math.abs
 
-/** One rear-camera JPEG per second while the stand activity is visible. */
-internal class PhoneStandCamera(context: Context, val frame: (ByteBuffer) -> Unit, val failed: () -> Unit) : AutoCloseable {
-  private val manager = context.getSystemService(CameraManager::class.java)
+/** Continuous local viewfinder and one rear-camera JPEG per second for the lesson. */
+internal class PhoneStandCamera(
+  private val preview: SurfaceView,
+  private val frame: (ByteBuffer) -> Unit,
+  private val failed: () -> Unit
+) : SurfaceHolder.Callback, AutoCloseable {
+  private val manager = preview.context.getSystemService(CameraManager::class.java)
   private val handler = Handler(Looper.getMainLooper())
+  private val id = manager.cameraIdList.first { manager.getCameraCharacteristics(it)
+    .get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK }
+  private val info = manager.getCameraCharacteristics(id)
+  private val sizes = requireNotNull(info.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP))
+  private val jpegSize = sizes.getOutputSizes(ImageFormat.JPEG).filter { it.width * it.height <= 1280 * 960 }
+    .maxBy { it.width * it.height }
+  private val previewSize = sizes.getOutputSizes(SurfaceHolder::class.java)
+    .filter { it.width <= 1920 && it.height <= 1080 }
+    .minWith(compareBy({ abs(it.width.toDouble() / it.height - jpegSize.width.toDouble() / jpegSize.height) },
+      { abs(it.width - jpegSize.width) }))
+  private val sensorOrientation = info.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
+  private val continuousFocus = info.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)
+    ?.contains(CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE) == true
+  private val layoutListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fitPreview() }
   private var device: CameraDevice? = null
   private var session: CameraCaptureSession? = null
   private var reader: ImageReader? = null
-  private var closed = false
+  private var snapshot: Runnable? = null
+
+  fun open() {
+    preview.addOnLayoutChangeListener(layoutListener)
+    fitPreview()
+    val holder = preview.holder
+    holder.addCallback(this)
+    holder.setFixedSize(previewSize.width, previewSize.height)
+    // The tutor may connect after Android has already created and sized the surface.
+    if (holder.surface.isValid) surfaceChanged(holder, 0, holder.surfaceFrame.width(), holder.surfaceFrame.height())
+  }
+
+  private fun relativeRotation() = (sensorOrientation - (preview.display?.rotation ?: 0) * 90 + 360) % 360
+
+  private fun fitPreview() {
+    if (preview.width == 0 || preview.height == 0) return
+    val sideways = relativeRotation() % 180 != 0
+    val width = if (sideways) previewSize.height else previewSize.width
+    val height = if (sideways) previewSize.width else previewSize.height
+    val scale = minOf(preview.width.toFloat() / width, preview.height.toFloat() / height)
+    preview.scaleX = width * scale / preview.width
+    preview.scaleY = height * scale / preview.height
+  }
+
+  override fun surfaceCreated(holder: SurfaceHolder) {}
+
+  override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+    if (reader != null || width != previewSize.width || height != previewSize.height) return
+    try { start(holder) } catch (_: Exception) { failed() }
+  }
 
   @SuppressLint("MissingPermission")
-  fun open() {
-    val id = manager.cameraIdList.first { manager.getCameraCharacteristics(it)
-      .get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK }
-    val info = manager.getCameraCharacteristics(id)
-    val sizes = requireNotNull(info.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP))
-    val size = sizes.getOutputSizes(ImageFormat.JPEG).filter { it.width * it.height <= 1280 * 960 }.maxBy { it.width * it.height }
-    val output = ImageReader.newInstance(size.width, size.height, ImageFormat.JPEG, 2)
+  private fun start(holder: SurfaceHolder) {
+    val output = ImageReader.newInstance(jpegSize.width, jpegSize.height, ImageFormat.JPEG, 2)
     reader = output
     output.setOnImageAvailableListener({ images ->
-      if (!closed) try {
+      if (reader === images) try {
         images.acquireLatestImage()?.use { frame(it.planes[0].buffer) }
       } catch (_: Exception) { failed() }
     }, handler)
     manager.openCamera(id, object : CameraDevice.StateCallback() {
       override fun onOpened(camera: CameraDevice) {
-        if (closed) { camera.close(); return }
+        if (reader !== output) { camera.close(); return }
         device = camera
         try {
-          camera.createCaptureSession(listOf(output.surface), object : CameraCaptureSession.StateCallback() {
+          camera.createCaptureSession(listOf(holder.surface, output.surface), object : CameraCaptureSession.StateCallback() {
             override fun onConfigured(capture: CameraCaptureSession) {
-              if (closed) { capture.close(); return }
+              if (reader !== output) { capture.close(); return }
               session = capture
-              val snap = object : Runnable {
-                override fun run() {
-                  if (closed) return
-                  try {
-                    val shot = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
-                      addTarget(output.surface)
-                      set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
-                      set(CaptureRequest.JPEG_ORIENTATION, info.get(CameraCharacteristics.SENSOR_ORIENTATION))
-                      set(CaptureRequest.JPEG_QUALITY, 75.toByte())
-                    }
-                    capture.capture(shot.build(), null, handler)
-                    handler.postDelayed(this, 1000)
-                  } catch (_: Exception) { failed() }
-                }
-              }
-              snap.run()
+              try {
+                startRequests(camera, capture, holder.surface, output.surface)
+              } catch (_: Exception) { failed() }
             }
-            override fun onConfigureFailed(capture: CameraCaptureSession) { if (!closed) failed() }
+            override fun onConfigureFailed(capture: CameraCaptureSession) { if (reader === output) failed() }
           }, handler)
         } catch (_: Exception) { failed() }
       }
-      override fun onDisconnected(camera: CameraDevice) { camera.close(); if (!closed) failed() }
-      override fun onError(camera: CameraDevice, code: Int) { camera.close(); if (!closed) failed() }
+      override fun onDisconnected(camera: CameraDevice) { camera.close(); if (reader === output) failed() }
+      override fun onError(camera: CameraDevice, code: Int) { camera.close(); if (reader === output) failed() }
     }, handler)
   }
 
-  override fun close() {
-    closed = true
-    handler.removeCallbacksAndMessages(null)
+  private fun startRequests(camera: CameraDevice, capture: CameraCaptureSession, viewfinder: Surface, jpeg: Surface) {
+    val previewRequest = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+      addTarget(viewfinder)
+      if (continuousFocus) set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+    }.build()
+    capture.setRepeatingRequest(previewRequest, null, handler)
+    val shot = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+      addTarget(viewfinder)
+      addTarget(jpeg)
+      if (continuousFocus) set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+      set(CaptureRequest.JPEG_ORIENTATION, relativeRotation())
+      set(CaptureRequest.JPEG_QUALITY, 75.toByte())
+    }.build()
+    val snap = object : Runnable {
+      override fun run() {
+        if (session !== capture) return
+        try {
+          capture.capture(shot, null, handler)
+          handler.postDelayed(this, 1000)
+        } catch (_: Exception) { failed() }
+      }
+    }
+    snapshot = snap
+    snap.run()
+  }
+
+  override fun surfaceDestroyed(holder: SurfaceHolder) = stopCapture()
+
+  private fun stopCapture() {
+    snapshot?.let(handler::removeCallbacks)
+    snapshot = null
     session?.close()
+    session = null
     device?.close()
+    device = null
     reader?.close()
+    reader = null
+  }
+
+  override fun close() {
+    preview.holder.removeCallback(this)
+    preview.removeOnLayoutChangeListener(layoutListener)
+    stopCapture()
   }
 }

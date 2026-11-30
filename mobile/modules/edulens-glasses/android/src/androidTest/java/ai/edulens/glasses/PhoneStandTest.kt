@@ -2,6 +2,11 @@ package ai.edulens.glasses
 
 import android.Manifest
 import android.content.Intent
+import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
+import android.view.PixelCopy
+import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -12,6 +17,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.util.concurrent.Callable
 import java.util.concurrent.FutureTask
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
@@ -55,6 +61,12 @@ class PhoneStandTest {
       val status = all.filterIsInstance<TextView>().first { it.text.startsWith("Point the rear camera") || it.text.startsWith("Camera on.") }
       suspend fun waitFor(check: () -> Boolean) = withTimeout(20000) { while (!ui(check)) delay(50) }
       waitFor { send.isEnabled }
+      val preview = all.filterIsInstance<SurfaceView>().single()
+      waitFor { preview.isShown && preview.width > 0 && preview.height > 0 && preview.holder.surface.isValid }
+      val bitmap = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+      val copied = CompletableDeferred<Int>()
+      ui { PixelCopy.request(preview, bitmap, { copied.complete(it) }, Handler(Looper.getMainLooper())) }
+      assertEquals("Camera frame available in viewfinder", PixelCopy.SUCCESS, withTimeout(5000) { copied.await() })
       suspend fun turn(question: String, expected: String) {
         ui { field.setText(question); send.performClick() }
         waitFor { expected in status.text }

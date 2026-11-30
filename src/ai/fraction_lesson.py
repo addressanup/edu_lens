@@ -113,43 +113,98 @@ def score_answer(question, check):
             if int(fraction[3]) != check["denominator"] or (fraction[2] and check["skill"] != "algebraic"):
                 return None
             answer = fraction[1]
-        if unit := check.get("unit"):
-            answer = answer.removesuffix(" " + unit)
-    return int(answer) == check["answer"] if re.fullmatch(r"-?\d{1,3}", answer) else None
+        elif check["skill"] == "algebraic":
+            answer = answer.removesuffix("x").rstrip()
+    amount = re.fullmatch(r"(-?\d{1,3})(?:\s+(.+))?", answer)
+    if not amount or (amount[2] and amount[2] not in check.get("units", ())):
+        return None
+    return int(amount[1]) == check["answer"]
+
+
+def _scale_reasoning(words, check):
+    if re.search(r"\b(?:add(?:ed)?|plus|subtract(?:ed)?|only the (?:top|bottom))\b", words):
+        return "misconception"
+    factor = check["factor"]
+    first, second = map(int, re.findall(r"\d+", check["display"].split("=")[0]))
+    # A division used to find the factor has different operands from the multiplication.
+    division = re.search(r"\bdivid(?:e|ed) (\d+) by (\d+)(?: to get (\d+(?:\.\d+)?))?\b", words)
+    goes_into = re.search(r"\b(\d+) goes into (\d+) (twice|thrice|\d+(?:\.\d+)?)(?: times)?\b", words)
+    if division or goes_into:
+        base, partner = (first, second) if check["skill"] == "ratio" else (second, first)
+        if division:
+            target, source, quotient = division.groups()
+        else:
+            source, target, quotient = goes_into.groups()
+            quotient = {"twice": "2", "thrice": "3"}.get(quotient, quotient)
+        if int(source) != base or int(target) != base * factor or (quotient and float(quotient) != factor):
+            return "misconception"
+        words = words[(division or goes_into).end():]
+        words = re.sub(r"\bmultipl(?:y|ied) (\d+(?:\.\d+)?) by ", r"\1 times ", words)
+        product = re.search(r"\b(\d+(?:\.\d+)?) times (\d+(?:\.\d+)?)"
+                            r"(?: (?:is|equals|to get) (\d+(?:\.\d+)?))?\b", words)
+        if product:
+            left, right, result = product.groups()
+            if {float(left), float(right)} == {partner, factor} and (result is None or float(result) == check["answer"]):
+                return "valid"
+            return "misconception"
+        if re.search(r"\bdivid(?:e|ed)\b", words):
+            return "misconception"
+
+    both = re.search(r"\b(?:both|each|top and (?:the )?bottom|numerator and (?:the )?denominator|same factor)\b", words)
+    pair = re.search(rf"\b{first}x? and {second}\b", words)
+    scale = re.search(r"\b(?:doubled?|tripled?|quadrupled?|multipl(?:y|ied)|times|scal(?:e|ed))\b", words)
+    multiplier = re.search(r"\b(?:by|times) (-?\d+(?:\.\d+)?)\b", words)
+    named_factor = {"double": 2, "triple": 3, "quadruple": 4}.get(scale[0].removesuffix("d")) if scale else None
+    if (named_factor and named_factor != factor) or (multiplier and float(multiplier[1]) != factor):
+        return "misconception"
+    invariant = re.search(r"\b(?:same|common) (?:factor|number|multiplier)\b", words)
+    return "valid" if (both or pair) and scale and (named_factor or multiplier or invariant) else "guessed_or_unclear"
+
+
+def _matches_substitution(words, check):
+    # Rebuild the left side with the item's answer, including any stated intermediate product.
+    answer, operand = check["answer"], check["operand"]
+    rhs = int(check["display"].split("=")[1])
+    coefficient = check.get("divisor", operand if check["inverse"] == "divide" else None)
+    expression = str(answer)
+    if coefficient:
+        expression = rf"(?:{coefficient} times {answer}|{answer} times {coefficient})"
+        if check.get("divisor"):
+            expression += rf"(?: (?:is|equals) {coefficient * answer})?"
+    if check["inverse"] != "divide":
+        operator = "plus" if check["inverse"] == "subtract" else "minus"
+        expression += rf" {operator} {operand}"
+    return re.search(rf"(?<![\d.-])\b{expression} (?:is|equals) {rhs}\b(?!\.\d)", words)
 
 
 def reasoning_status(question, check):
     words = numbers(question.lower()).replace("’", "'")
+    words = re.sub(r"\b(\d+) and (?:a|1) half\b", r"\1.5", words)
+    words = re.sub(r"\b(\d+) point (\d(?: \d)*)\b", lambda m: m[1] + "." + m[2].replace(" ", ""), words)
+    words = re.sub(r"[,;]", " ", words)
+    words = " ".join(words.split())
     if re.search(r"\b(?:not|never|didn.t) (?:double|triple|multiply|divide|add|subtract)", words):
         return "guessed_or_unclear"
     if re.search(r"\b(?:guess\w*|skip|pass|no idea|don.t know|do not know)\b", words):
         return "guessed_or_unclear"
     if check["skill"] in {"fractions", "ratio", "algebraic"}:
-        if re.search(r"\b(?:add(?:ed)?|plus|subtract(?:ed)?|only the (?:top|bottom))\b", words):
-            return "misconception"
-        both = re.search(r"\b(?:both|each|top and (?:the )?bottom|numerator and (?:the )?denominator|same factor)\b", words)
-        factor = check["factor"]
-        scale = re.search(r"\b(?:doubled?|tripled?|quadrupled?|multipl(?:y|ied)|times|scal(?:e|ed))\b", words)
-        multiplier = re.search(r"\b(?:by|times) (-?\d+(?:\.\d+)?)\b", words)
-        for token, amount in (("doubl", 2), ("tripl", 3), ("quadrupl", 4)):
-            if scale and scale[0].startswith(token) and amount != factor:
-                return "misconception"
-        if multiplier and float(multiplier[1]) != factor:
-            return "misconception"
-        concrete_scale = scale and scale[0].startswith(("doubl", "tripl", "quadrupl"))
-        invariant = re.search(r"\b(?:same|common) (?:factor|number|multiplier)\b", words)
-        original = re.findall(r"\d+", check["display"].split("=")[0])
-        pair = len(original) == 2 and re.search(
-            rf"\b{original[0]}(?:x)? and {original[1]}\b", words)
-        valid = (both or pair) and scale and (concrete_scale or multiplier or invariant)
-    else:
-        operation = {"add": r"add(?:ed)?", "subtract": r"subtract(?:ed)?", "divide": r"divid(?:e|ed)(?: both sides)? by"}
-        inverse = re.search(rf"\b{operation[check['inverse']]} {check['operand']}\b", words)
-        second = (not check.get("divisor") or re.search(rf"\bdivid(?:e|ed)(?: (?:both sides|it))? by {check.get('divisor')}\b", words))
-        valid = inverse and second and (not check.get("divisor") or inverse.start() < second.start())
-        if not valid and re.search(r"\b(?:added|divided|subtracted|multiplied)\b", words):
-            return "misconception"
-    return "valid" if valid else "guessed_or_unclear"
+        return _scale_reasoning(words, check)
+    if _matches_substitution(words, check):
+        return "valid"
+    operation = {"add": r"add(?:ed)?", "subtract": r"subtract(?:ed)?", "divide": r"divid(?:e|ed)(?: both sides)? by"}
+    inverse = re.search(rf"\b{operation[check['inverse']]} {check['operand']}\b", words)
+    if inverse:
+        divisor = check.get("divisor")
+        if not divisor:
+            return "valid"
+        division = rf"divid(?:e|ed)(?: (?:both sides|it))? by {divisor}"
+        if divisor == 2:
+            division += r"|cut (?:it|that|both sides) in half|halv(?:e|ed) (?:it|that|both sides)"
+        if re.search(rf"\b(?:{division})\b", words[inverse.end():]):
+            return "valid"
+    if re.search(r"\b(?:added|divided|subtracted|multiplied|\d+ (?:times|plus|minus) \d+ (?:is|equals) -?\d+)\b", words):
+        return "misconception"
+    return "guessed_or_unclear"
 
 
 class FractionLesson:

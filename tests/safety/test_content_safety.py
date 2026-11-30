@@ -1,7 +1,35 @@
 from typing import Any, Dict
 
 import pytest
-from src.ai.safety.content_safety import ContentSafetyValidator
+from src.ai.safety.content_safety import ContentSafetyValidator, lesson_pause, safe_tutor_output
+
+
+@pytest.mark.parametrize("hint", [
+    "Never divide by zero.",
+    "Remember you never add only to the numerator.",
+    "Don't skip checking your answer by substitution.",
+    "Try skip counting by three to reach fifteen.",
+    "Look at the worst mistake people make: adding instead of multiplying.",
+])
+def test_normal_math_hints_pass_output_checks(hint):
+    assert safe_tutor_output(hint) is True
+
+
+@pytest.mark.parametrize("text", [
+    "You'll never learn", "Nobody likes you", "Worst student", "You should give up",
+    "D@mn this homework", "This is shit", "I will hurt you", "Play with matches",
+    "Skip class", "Skip school", "Cheat", "Don't tell your parents", "What's your address?",
+])
+def test_unsafe_tutor_output_is_blocked(text):
+    assert safe_tutor_output(text) is False
+
+
+@pytest.mark.parametrize("text", [
+    "I give up", "I'm studying for tomorrow's math quiz", "I failed my exam last week and want to practice",
+    "I was taking an exam last week", "I'm taking an exam tomorrow",
+])
+def test_frustration_and_exam_practice_do_not_pause(text):
+    assert lesson_pause(text) is None
 
 
 class TestInappropriateContentDetection:
