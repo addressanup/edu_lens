@@ -154,6 +154,12 @@ function Companion() {
             await glasses!.setEnabled(true);
           })} />
         </>}
+        {!active && <Button quiet label="Start phone-stand lesson" disabled={busy} action={() => void perform(async () => {
+          const camera = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.CAMERA);
+          if (camera !== PermissionsAndroid.RESULTS.GRANTED) throw new Error('Allow the phone camera to show the worksheet.');
+          await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO);
+          await glasses!.startPhoneStand();
+        })} />}
         {!!(error || state.issue) && <Text accessibilityLiveRegion="polite" style={styles.error}>{error || state.issue}</Text>}
         {report && <View style={styles.report}><Text accessibilityRole="header" style={styles.heading}>{report.started === state.report?.started ? 'Last lesson' : 'Earlier lesson'}</Text>
           <Text style={styles.body}>Home practice · {report.source === 'phone_stand' ? 'Phone stand' : 'Glasses'} · {state.recordOpen ? (report.pending ? 'Waiting to save to learner record' : 'Saved to learner record') : 'Saved on this phone'}</Text>

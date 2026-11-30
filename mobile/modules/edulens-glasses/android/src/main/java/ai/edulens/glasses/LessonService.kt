@@ -97,11 +97,7 @@ internal open class LessonService : Service() {
         }, { report ->
           if (record == null) report.save(prefs) else {
             LearningRecord.save(record, report)
-            if (LearningRecord.signedIn()) scope.launch {
-              try { LearningRecord.refresh(this@LessonService) }
-              catch (e: CancellationException) { throw e }
-              catch (_: Exception) { /* The saved entry remains pending for the next sync. */ }
-            }
+            LearningRecord.syncPending(applicationContext)
           }
         }, lessonEndpoint, practiceCatalog(this@LessonService).keys().asSequence().toSet(), {
           priorAttempts(this@LessonService, record)

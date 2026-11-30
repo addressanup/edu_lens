@@ -28,6 +28,7 @@ declare class GlassesModule extends NativeModule<{
   allow(name: 'camera' | 'mic'): Promise<boolean>;
   setTutorName(input: string): Promise<string | null>;
   configure(output: string, visuals: boolean): Promise<void>;
+  startPhoneStand(): Promise<void>;
   setEnabled(enabled: boolean): Promise<void>;
 }
 

@@ -12,6 +12,7 @@ from ipaddress import ip_address
 from pathlib import Path
 
 import av
+from PIL import Image, ImageOps, UnidentifiedImageError
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 
 from pydantic import Field, TypeAdapter
@@ -65,7 +66,8 @@ VISUAL = (
 
 
 class LiveView:
-    def __init__(self):
+    def __init__(self, source="glasses"):
+        self.source = source
         self.decoder = av.CodecContext.create("hevc", "r")
         self.decoder.thread_count = 1
         self.decoder.options = {"max_pixels": str(MAX_PIXELS)}
@@ -77,18 +79,30 @@ class LiveView:
     def ingest(self, data: bytes):
         if not 0 < len(data) <= MAX_CHUNK:
             raise ValueError("Invalid video chunk")
+        if self.source == "phone_stand":
+            try:
+                with Image.open(BytesIO(data), formats=["JPEG"]) as image:
+                    if image.width * image.height > MAX_PIXELS:
+                        raise ValueError("Frame too large")
+                    self.remember(ImageOps.exif_transpose(image).convert("RGB"))
+            except (OSError, UnidentifiedImageError, Image.DecompressionBombError) as error:
+                raise ValueError("Invalid camera image") from error
+            return
         self.unparsed += len(data)
         for packet in self.decoder.parse(data):
             self.unparsed = 0
             for frame in self.decoder.decode(packet):
                 if frame.width * frame.height > MAX_PIXELS:
                     raise ValueError("Frame too large")
-                self.latest = frame
-                self.updated = time.monotonic()
-                if not self.samples or self.updated - self.samples[-1][0] >= 1:
-                    self.samples.append((self.updated, frame))
+                self.remember(frame)
         if self.unparsed > 2 * MAX_CHUNK:
             raise ValueError("Invalid camera stream")
+
+    def remember(self, frame):
+        self.latest = frame
+        self.updated = time.monotonic()
+        if not self.samples or self.updated - self.samples[-1][0] >= 1:
+            self.samples.append((self.updated, frame))
 
     def current(self):
         now = time.monotonic()
@@ -109,7 +123,7 @@ class LiveView:
 
 
 def encode_page(frame):
-    page = frame.to_image()
+    page = frame.copy() if isinstance(frame, Image.Image) else frame.to_image()
     page.thumbnail((1280, 1280))
     out = BytesIO()
     page.save(out, "JPEG", quality=85)
@@ -276,7 +290,6 @@ async def live_lesson(ws: WebSocket, tutor=Depends(lesson_tutor)):
     await ws.accept()
     history = deque(maxlen=8)
     awaiting_playback = {}
-    view = LiveView()
     next_view = None
     task = None
     last_turn = 0
@@ -287,6 +300,10 @@ async def live_lesson(ws: WebSocket, tutor=Depends(lesson_tutor)):
         config = json.loads(raw) if len(raw) <= 8192 else None
         if not isinstance(config, dict) or config.get("type") != "start":
             raise ValueError("Missing start")
+        source = config.get("source", "glasses")
+        if source not in ("glasses", "phone_stand"):
+            raise ValueError("Invalid camera source")
+        view = LiveView(source)
         visuals = config.get("visuals") is True
         previous = HISTORY.validate_python(config.get("lastAttempts", []))
         guard = FractionLesson([p.model_dump() for p in previous], config.get("stage"), config.get("goal"))

@@ -3,10 +3,14 @@
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
   <uses-permission android:name="android.permission.WAKE_LOCK" />
-  <queries><intent><action android:name="android.intent.action.TTS_SERVICE" /></intent></queries>
+  <uses-permission android:name="android.permission.CAMERA" />
+  <uses-permission android:name="android.permission.RECORD_AUDIO" />
+  <uses-feature android:name="android.hardware.camera" android:required="false" />
+  <queries><intent><action android:name="android.speech.RecognitionService" /></intent><intent><action android:name="android.intent.action.TTS_SERVICE" /></intent></queries>
   <application>
     <meta-data android:name="com.meta.wearable.mwdat.ANALYTICS_OPT_OUT" android:value="true" />
     <meta-data android:name="com.meta.wearable.mwdat.CRASH_REPORTING_OPT_OUT" android:value="true" />
+    <activity android:name="ai.edulens.glasses.PhoneStandActivity" android:exported="false" android:screenOrientation="portrait" />
     <service android:name="ai.edulens.glasses.LessonService" android:exported="false" android:foregroundServiceType="connectedDevice" />
   </application>
 </manifest>

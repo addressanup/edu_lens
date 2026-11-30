@@ -4,6 +4,9 @@ import android.content.Context
 import android.content.SharedPreferences
 import java.security.MessageDigest
 import java.io.IOException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -22,6 +25,12 @@ internal object LearningRecord {
   private const val URL = "http://127.0.0.1:8000/api/v1/learning-record/sync"
   private val client = OkHttpClient.Builder().followRedirects(false).build()
   private val network = Mutex()
+  private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+  fun syncPending(context: Context) {
+    if (signedIn()) syncScope.launch {
+      try { refresh(context) } catch (_: Exception) { /* The journal retains the pending save. */ }
+    }
+  }
   val updates = MutableStateFlow(0)
   // Reopening the process requires the learner key to sync. The bearer is never written to disk.
   @Volatile private var activeKey: String? = null
@@ -106,7 +115,13 @@ internal object LearningRecord {
         }
       } catch (e: IOException) { throw IllegalStateException("Cannot reach the record server. This phone keeps its pending work.", e) }
       synchronized(this@LearningRecord) {
-        val updates = prefs.edit()
+        private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+  fun syncPending(context: Context) {
+    if (signedIn()) syncScope.launch {
+      try { refresh(context) } catch (_: Exception) { /* The journal retains the pending save. */ }
+    }
+  }
+  val updates = prefs.edit()
         updates.putString("profile", response.optJSONObject("profile")?.toString())
         val acknowledging = changes.filter { prefs.getString(it.key, null) == it.value }.mapTo(mutableSetOf()) { it.key }
         acknowledging.forEach { updates.remove(it) }

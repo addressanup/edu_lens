@@ -153,6 +153,10 @@ class EduLensGlassesModule : Module() {
       settings(context).edit().putString("device", device.identifier).putString("output", output).putBoolean("visuals", visuals).apply()
       sendEvent("onChange")
     }
+    AsyncFunction("startPhoneStand") Coroutine { -> withContext(Dispatchers.Main.immediate) {
+      check(LessonService.current.value.phase == "off") { "End the glasses lesson first." }
+      requireNotNull(appContext.currentActivity).startActivity(Intent(context, PhoneStandActivity::class.java))
+    } }
     AsyncFunction("setEnabled") Coroutine { enabled: Boolean -> withContext(Dispatchers.Main.immediate) {
       if (enabled) {
         initialize()
