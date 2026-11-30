@@ -17,6 +17,7 @@ import asyncio
 import logging
 import os
 from abc import ABC, abstractmethod
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, AsyncGenerator, Dict, List, Optional, Union
@@ -192,8 +193,7 @@ class BaseLLMProvider(ABC):
 
         # Prepend safety system message
         if messages and messages[0].role == "system":
-            messages[0].content = safety_system.content + "\n\n" + messages[0].content
-            return messages
+            return [LLMMessage(role="system", content=system_content + "\n\n" + messages[0].text), *messages[1:]]
         else:
             return [safety_system] + messages
 
@@ -203,7 +203,7 @@ class BaseLLMProvider(ABC):
             "You are EduLens, a friendly and encouraging AI tutor for children.\n\n"
             "PERSONALITY:\n"
             "- Warm, patient, and encouraging\n"
-            "- Speaks in a way appropriate for elementary school children (ages 6-12)\n"
+            "- Matches the student's language and the work they are doing, from primary through high school\n"
             "- Uses simple, clear language\n"
             "- Makes learning feel like an adventure\n\n"
             "RESPONSE STYLE:\n"
@@ -252,7 +252,8 @@ class AnthropicProvider(BaseLLMProvider):
             else:
                 conversation.append({"role": msg.role, "content": msg.content})
 
-        response = client.messages.create(
+        response = await asyncio.to_thread(
+            client.messages.create,
             model=kwargs.get("model", self.config.model),
             max_tokens=kwargs.get("max_tokens", self.config.max_tokens),
             temperature=kwargs.get("temperature", self.config.temperature),
@@ -319,7 +320,8 @@ class OpenAIProvider(BaseLLMProvider):
 
         openai_messages = [msg.to_api_dict() for msg in messages]
 
-        response = client.chat.completions.create(
+        response = await asyncio.to_thread(
+            client.chat.completions.create,
             model=kwargs.get("model", self.config.model),
             max_tokens=kwargs.get("max_tokens", self.config.max_tokens),
             temperature=kwargs.get("temperature", self.config.temperature),
@@ -362,17 +364,17 @@ class DeepSeekProvider(BaseLLMProvider):
     """DeepSeek provider (OpenAI-compatible API).
 
     Text model:   deepseek-chat
-    Vision model: deepseek-v4-flash-vision-exp (accepts image_url content blocks
+    Vision model: deepseek-flash (accepts image_url content blocks
                   in user messages, base64 data URLs supported).
     """
 
     DEEPSEEK_BASE_URL = "https://api.deepseek.com"
-    VISION_MODEL = "deepseek-v4-flash-vision-exp"
+    VISION_MODEL = "deepseek-flash"
 
     def __init__(self, config: LLMConfig):
         super().__init__(config)
         self._client = None
-        # Allow model override via env (e.g. DEEPSEEK_VISION_MODEL=deepseek-v4-flash-vision-exp)
+        # Allow model override via env (e.g. DEEPSEEK_VISION_MODEL=deepseek-flash)
         self.vision_model = os.getenv("DEEPSEEK_VISION_MODEL", self.VISION_MODEL)
 
     def _get_client(self):
@@ -392,11 +394,14 @@ class DeepSeekProvider(BaseLLMProvider):
 
     async def generate(self, messages: List[LLMMessage], **kwargs) -> LLMResponse:
         client = self._get_client()
+        if options := kwargs.get("client_options"):
+            client = client.with_options(**options)
         messages = self._apply_safety_filter(messages)
 
         openai_messages = [msg.to_api_dict() for msg in messages]
 
-        response = client.chat.completions.create(
+        response = await asyncio.to_thread(
+            client.chat.completions.create,
             model=kwargs.get("model", self.config.model),
             max_tokens=kwargs.get("max_tokens", self.config.max_tokens),
             temperature=kwargs.get("temperature", self.config.temperature),
@@ -417,22 +422,26 @@ class DeepSeekProvider(BaseLLMProvider):
     async def generate_stream(
         self, messages: List[LLMMessage], **kwargs
     ) -> AsyncGenerator[str, None]:
-        client = self._get_client()
-        messages = self._apply_safety_filter(messages)
+        from openai import AsyncOpenAI
 
-        openai_messages = [msg.to_api_dict() for msg in messages]
-
-        stream = client.chat.completions.create(
-            model=kwargs.get("model", self.config.model),
-            max_tokens=kwargs.get("max_tokens", self.config.max_tokens),
-            temperature=kwargs.get("temperature", self.config.temperature),
-            messages=openai_messages,
-            stream=True,
-        )
-
-        for chunk in stream:
-            if chunk.choices[0].delta.content:
-                yield chunk.choices[0].delta.content
+        filtered = self._apply_safety_filter(messages)
+        async with AsyncOpenAI(
+            api_key=self.config.api_key,
+            base_url=self.config.base_url or self.DEEPSEEK_BASE_URL,
+            **kwargs.get("client_options", {}),
+        ) as client:
+            stream = await client.chat.completions.create(
+                model=kwargs.get("model", self.config.model),
+                max_tokens=kwargs.get("max_tokens", self.config.max_tokens),
+                temperature=kwargs.get("temperature", self.config.temperature),
+                messages=[message.to_api_dict() for message in filtered],
+                stream=True,
+                extra_body=kwargs.get("extra_body"),
+            )
+            async with stream:
+                async for chunk in stream:
+                    if chunk.choices and chunk.choices[0].delta.content:
+                        yield chunk.choices[0].delta.content
 
 
 class GoogleProvider(BaseLLMProvider):
@@ -479,8 +488,8 @@ class GoogleProvider(BaseLLMProvider):
         if system_instruction:
             last_message = f"{system_instruction}\n\n{last_message}"
 
-        response = chat.send_message(
-            last_message,
+        response = await asyncio.to_thread(
+            chat.send_message, last_message,
             generation_config={
                 "max_output_tokens": kwargs.get("max_tokens", self.config.max_tokens),
                 "temperature": kwargs.get("temperature", self.config.temperature),
@@ -718,63 +727,30 @@ class LLMService:
         elif messages and isinstance(messages[0], dict):
             messages = [LLMMessage(**m) for m in messages]
 
-        async for chunk in self._provider.generate_stream(messages, **kwargs):
-            yield chunk
+        async with aclosing(self._provider.generate_stream(messages, **kwargs)) as stream:
+            async for chunk in stream:
+                yield chunk
+
+    @property
+    def supports_vision(self) -> bool:
+        return bool(getattr(self._provider, "vision_model", None))
 
     async def generate_with_image(
-        self,
-        prompt: str,
-        image_base64: str,
-        image_mime: str = "image/jpeg",
-        history: Optional[List[LLMMessage]] = None,
-        system: Optional[str] = None,
-        detail: str = "low",
-        **kwargs,
+        self, prompt: str, image_base64: str, image_mime: str = "image/jpeg",
+        history: Optional[List[LLMMessage]] = None, system: Optional[str] = None,
+        detail: str = "low", **kwargs,
     ) -> LLMResponse:
-        """
-        Generate a response that sees an image (vision models only).
-
-        Args:
-            prompt: Text question/instruction about the image
-            image_base64: Raw base64-encoded image data (no data: prefix)
-            image_mime: Image MIME type (image/jpeg, image/png, ...)
-            history: Optional prior conversation messages
-            system: Optional system instruction (kept text-only; DeepSeek
-                    forbids images in system messages)
-            detail: DeepSeek image detail level ("low" = 512px downscale,
-                    "original" = full resolution). "low" is recommended for
-                    live video frames.
-            **kwargs: Override config (max_tokens, temperature, model...)
-
-        Returns:
-            LLMResponse from the provider's vision model.
-        """
-        if not hasattr(self._provider, "vision_model"):
-            raise ValueError(
-                f"Provider {self.config.provider.value} does not support vision. "
-                "Use deepseek with a vision-capable model."
-            )
-
-        vision_model = kwargs.pop("model", getattr(self._provider, "vision_model"))
-
-        content_blocks: List[Dict[str, Any]] = [
-            {"type": "text", "text": prompt},
-            {
-                "type": "image_url",
-                "image_url": {
-                    "url": f"data:{image_mime};base64,{image_base64}",
-                    "detail": detail,
-                },
-            },
-        ]
-
-        messages: List[LLMMessage] = []
-        if system:
-            messages.append(LLMMessage(role="system", content=system))
+        """Answer a question using one image and optional conversation history."""
+        if not self.supports_vision:
+            raise ValueError(f"Provider {self.config.provider.value} does not support vision.")
+        messages = [LLMMessage(role="system", content=system)] if system else []
         messages.extend(history or [])
-        messages.append(LLMMessage(role="user", content=content_blocks))
-
-        return await self.generate(messages, model=vision_model, **kwargs)
+        messages.append(LLMMessage(role="user", content=[
+            {"type": "text", "text": prompt},
+            {"type": "image_url", "image_url": {"url": f"data:{image_mime};base64,{image_base64}", "detail": detail}},
+        ]))
+        model = kwargs.pop("model", self._provider.vision_model)
+        return await self.generate(messages, model=model, **kwargs)
 
     def generate_sync(
         self, messages: Union[List[LLMMessage], List[Dict[str, str]], str], **kwargs

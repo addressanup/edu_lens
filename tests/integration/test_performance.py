@@ -25,6 +25,8 @@ import numpy as np
 import psutil
 import pytest
 
+from src.pipeline.session_manager import InteractionType, SessionState
+
 # ============================================================================
 # Performance Measurement Utilities
 # ============================================================================
@@ -242,7 +244,7 @@ class TestMemoryUsage:
         for i in range(50):
             session_manager.record_interaction(
                 session_id=session.session_id,
-                interaction_type="PROBLEM_HELP",
+                interaction_type=InteractionType.PROBLEM_HELP,
                 visual_context=f"Problem {i}: What is {i} + {i}?",
                 student_query="How do I solve this?",
                 tutor_response=f"The answer is {i + i}.",
@@ -455,7 +457,7 @@ class TestThroughput:
         for i in range(interaction_count):
             session_manager.record_interaction(
                 session_id=session.session_id,
-                interaction_type="PROBLEM_HELP",
+                interaction_type=InteractionType.PROBLEM_HELP,
                 student_query=f"Question {i}",
                 tutor_response=f"Response {i}",
             )
@@ -516,7 +518,7 @@ class TestResourceCleanup:
             session = session_manager.create_session(f"STUDENT_{i}")
             session_manager.record_interaction(
                 session_id=session.session_id,
-                interaction_type="PROBLEM_HELP",
+                interaction_type=InteractionType.PROBLEM_HELP,
                 student_query="Test",
             )
             session_manager.end_session(session.session_id)
@@ -586,7 +588,7 @@ class TestStressScenarios:
         for i in range(200):
             session_manager.record_interaction(
                 session_id=session.session_id,
-                interaction_type="PROBLEM_HELP",
+                interaction_type=InteractionType.PROBLEM_HELP,
                 visual_context=f"Problem {i}",
                 student_query=f"Question {i}",
                 tutor_response=f"Response {i}",
@@ -624,7 +626,6 @@ class TestStressScenarios:
         ]
 
         for i in range(500):
-            from src.pipeline.session_manager import SessionState
 
             state = SessionState[states[i % len(states)]]
             session_manager.update_state(session.session_id, state)

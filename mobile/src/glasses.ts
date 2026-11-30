@@ -1,0 +1,34 @@
+import { NativeModule, requireOptionalNativeModule } from 'expo';
+
+export type Counts = { questions: number; answers: number; cues: number };
+export type Check = { question: string; result: 'asked' | 'matched' | 'revisit'; responded: boolean };
+export type Report = Counts & { started: number; seconds: number; practice?: { topic: string; activity: string } | null;
+  pending?: boolean; flagged?: boolean; guided?: boolean; check?: Check | null; attempts?: Check[] };
+export type Profile = { stage: string; language: string; goal: string; support: string };
+export type Status = Counts & {
+  registered: boolean; registering: boolean; available: boolean; deviceName: string; display: boolean;
+  camera: boolean; mic: boolean; outputs: { id: string; name: string }[];
+  output: string; visuals: boolean; tutorName: string; phase: 'off' | 'connecting' | 'armed' | 'starting' | 'live';
+  report: Report | null; earlier: Report[]; recordOpen: boolean; recordConnected: boolean; pendingChanges: number; profile: Profile | null; issue: string;
+};
+
+declare class GlassesModule extends NativeModule<{
+  onChange: () => void;
+  onRegistrationError: (event: { message: string }) => void;
+}> {
+  getStatus(): Promise<Status>;
+  deleteReport(started: number): Promise<void>;
+  openRecord(key: string): Promise<void>;
+  closeRecord(): Promise<void>;
+  syncRecord(): Promise<void>;
+  setLearnerProfile(stage: string, goal: string, support: string): Promise<void>;
+  flagReport(started: number): Promise<void>;
+  exportReport(started: number): Promise<void>;
+  register(): Promise<void>;
+  allow(name: 'camera' | 'mic'): Promise<boolean>;
+  setTutorName(input: string): Promise<string | null>;
+  configure(output: string, visuals: boolean): Promise<void>;
+  setEnabled(enabled: boolean): Promise<void>;
+}
+
+export const glasses = requireOptionalNativeModule<GlassesModule>('EduLensGlasses');

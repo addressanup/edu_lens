@@ -61,7 +61,7 @@ const styles = StyleSheet.create({
     marginHorizontal: spacing.md,
     marginVertical: spacing.sm,
     padding: spacing.md,
-    backgroundColor: colors.cardBackground,
+    backgroundColor: colors.neutral.surface,
     borderRadius: 12,
   },
   statItem: {
@@ -69,13 +69,13 @@ const styles = StyleSheet.create({
   },
   statLabel: {
     fontSize: 12,
-    color: colors.textSecondary,
+    color: colors.neutral.text.secondary,
     marginBottom: 2,
   },
   statValue: {
     fontSize: 16,
     fontWeight: '600',
-    color: colors.text,
+    color: colors.neutral.text.primary,
   },
 });
 

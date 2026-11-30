@@ -680,9 +680,9 @@ class DataMinimizer:
             Dictionary mapping PII type to (pattern, replacement) tuples
         """
         return {
-            "email": (r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b", "[EMAIL_REDACTED]"),
+            "email": (r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b", "[EMAIL_REDACTED]"),
             "phone": (
-                r"\b(?:\+?1[-.]?)?\(?([0-9]{3})\)?[-.]?([0-9]{3})[-.]?([0-9]{4})\b",
+                r"(?<![\w-])(?:(?:\+?1[ .-]?)?(?:\(\d{3}\)[ .-]?|\d{3}[ .-]?)\d{3}[ .-]?\d{4}|\d{3}[-.]\d{4})(?![\w-])",
                 "[PHONE_REDACTED]",
             ),
             "ssn": (r"\b\d{3}-\d{2}-\d{4}\b", "[SSN_REDACTED]"),
@@ -694,7 +694,7 @@ class DataMinimizer:
             ),
             # Common name patterns (simple heuristic)
             "potential_name": (
-                r"\b(?:my name is|i am|i\'m|called)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*)\b",
+                r"\b(my name is|i am|i'm|called)\s+[a-z]+(?:[ -](?-i:[A-Z])[a-z]+)*\b",
                 r"\1 [NAME_REDACTED]",
             ),
         }

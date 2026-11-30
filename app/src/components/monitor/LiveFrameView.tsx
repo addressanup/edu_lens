@@ -29,7 +29,7 @@ const LiveFrameView: React.FC<LiveFrameViewProps> = ({ frame, isConnected }) => 
     return (
       <View style={styles.container}>
         <View style={styles.placeholder}>
-          <ActivityIndicator size="large" color={colors.primary} />
+          <ActivityIndicator size="large" color={colors.primary.main} />
           <Text style={styles.loadingText}>Waiting for video...</Text>
         </View>
       </View>
@@ -56,27 +56,27 @@ const styles = StyleSheet.create({
     margin: spacing.md,
     borderRadius: 12,
     overflow: 'hidden',
-    backgroundColor: colors.cardBackground,
+    backgroundColor: colors.neutral.surface,
   },
   placeholder: {
     height: 200,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: colors.background,
+    backgroundColor: colors.neutral.background,
   },
   placeholderText: {
     fontSize: 16,
-    color: colors.textSecondary,
+    color: colors.neutral.text.secondary,
   },
   loadingText: {
     fontSize: 14,
-    color: colors.textSecondary,
+    color: colors.neutral.text.secondary,
     marginTop: spacing.sm,
   },
   frame: {
     width: '100%',
     height: 240,
-    backgroundColor: colors.background,
+    backgroundColor: colors.neutral.background,
   },
   liveIndicator: {
     position: 'absolute',
@@ -99,7 +99,7 @@ const styles = StyleSheet.create({
   liveText: {
     fontSize: 12,
     fontWeight: 'bold',
-    color: colors.white,
+    color: colors.neutral.white,
   },
 });
 

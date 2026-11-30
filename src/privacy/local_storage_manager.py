@@ -25,17 +25,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-# Cryptography imports
-try:
-    from cryptography.fernet import Fernet
-    from cryptography.hazmat.backends import default_backend
-    from cryptography.hazmat.primitives import hashes
-    from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2
-
-    CRYPTO_AVAILABLE = True
-except ImportError:
-    CRYPTO_AVAILABLE = False
-    logging.warning("cryptography library not available, encryption disabled")
+from cryptography.fernet import Fernet
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -220,14 +210,13 @@ class LocalStorageManager:
 
             # Create encryption key if needed
             encryption_key = None
-            if encrypt and CRYPTO_AVAILABLE:
+            if encrypt:
                 encryption_key = Fernet.generate_key()
 
             # Create storage path for file-based storage
             storage_path = None
             if storage_type in [StorageType.EPHEMERAL, StorageType.ENCRYPTED_TEMP]:
-                storage_path = self.base_temp_dir / container_id
-                storage_path.mkdir(parents=True, exist_ok=True, mode=0o700)
+                storage_path = Path(tempfile.mkdtemp(prefix="container-", dir=self.base_temp_dir))
 
             # Calculate expiration time
             expires_at = datetime.utcnow() + timedelta(seconds=ttl_seconds)
@@ -285,7 +274,7 @@ class LocalStorageManager:
 
             # Encrypt data if encryption is enabled
             encrypted_data = data
-            if container.encryption_key and CRYPTO_AVAILABLE:
+            if container.encryption_key:
                 fernet = Fernet(container.encryption_key)
                 encrypted_data = fernet.encrypt(data)
 
@@ -353,7 +342,7 @@ class LocalStorageManager:
 
             # Decrypt data if encryption is enabled
             decrypted_data = encrypted_data
-            if container.encryption_key and CRYPTO_AVAILABLE:
+            if container.encryption_key:
                 try:
                     fernet = Fernet(container.encryption_key)
                     decrypted_data = fernet.decrypt(encrypted_data)
@@ -558,10 +547,10 @@ class LocalStorageManager:
 
         return sanitized
 
-    def _secure_delete_file(self, file_path: Path) -> None:
+    def _secure_delete_file(self, file_path: Path) -> bool:
         """Securely delete a file by overwriting before deletion."""
         if not file_path.exists():
-            return
+            return True
 
         try:
             # Get file size
@@ -576,14 +565,16 @@ class LocalStorageManager:
 
             # Delete file
             file_path.unlink()
+            return True
 
         except Exception as e:
             logger.error(f"Secure delete failed for {file_path}: {e}")
             # Fall back to regular deletion
             try:
                 file_path.unlink()
-            except:
+            except OSError:
                 pass
+            return False
 
     def _secure_delete_directory(self, dir_path: Path) -> None:
         """Securely delete a directory and all its contents."""

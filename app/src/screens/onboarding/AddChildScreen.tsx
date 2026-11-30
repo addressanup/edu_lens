@@ -37,11 +37,7 @@ interface ChildFormData {
   language: string;  // Preferred language for tutoring
 }
 
-interface FormErrors {
-  name?: string;
-  age?: string;
-  grade?: string;
-}
+type FormErrors = Partial<Record<keyof ChildFormData, string>>;
 
 const GRADE_OPTIONS = [
   'Pre-K',

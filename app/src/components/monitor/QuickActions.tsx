@@ -69,9 +69,9 @@ const QuickActions: React.FC<QuickActionsProps> = ({
 const styles = StyleSheet.create({
   container: {
     padding: spacing.md,
-    backgroundColor: colors.cardBackground,
+    backgroundColor: colors.neutral.surface,
     borderTopWidth: 1,
-    borderTopColor: colors.border,
+    borderTopColor: colors.neutral.border,
   },
   encouragementRow: {
     flexDirection: 'row',
@@ -83,7 +83,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: spacing.sm,
     marginHorizontal: spacing.xs,
-    backgroundColor: colors.primaryLight,
+    backgroundColor: colors.primary.light,
     borderRadius: 12,
   },
   encouragementIcon: {
@@ -93,7 +93,7 @@ const styles = StyleSheet.create({
   encouragementLabel: {
     fontSize: 11,
     fontWeight: '500',
-    color: colors.primary,
+    color: colors.primary.main,
   },
   actionRow: {
     flexDirection: 'row',
@@ -109,31 +109,31 @@ const styles = StyleSheet.create({
     marginHorizontal: spacing.xs,
   },
   messageButton: {
-    backgroundColor: colors.primary,
+    backgroundColor: colors.primary.main,
   },
   actionIcon: {
     fontSize: 16,
-    color: colors.white,
+    color: colors.neutral.white,
     marginRight: spacing.sm,
   },
   actionLabel: {
     fontSize: 14,
     fontWeight: '600',
-    color: colors.white,
+    color: colors.neutral.white,
   },
   disconnectButton: {
-    backgroundColor: colors.error,
+    backgroundColor: colors.error.main,
   },
   disconnectIcon: {
     fontSize: 16,
-    color: colors.white,
+    color: colors.neutral.white,
     marginRight: spacing.sm,
     fontWeight: 'bold',
   },
   disconnectLabel: {
     fontSize: 14,
     fontWeight: '600',
-    color: colors.white,
+    color: colors.neutral.white,
   },
 });
 

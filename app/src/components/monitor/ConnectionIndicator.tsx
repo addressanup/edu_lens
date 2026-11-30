@@ -17,14 +17,14 @@ interface ConnectionIndicatorProps {
 const getStatusColor = (status: ConnectionStatus): string => {
   switch (status) {
     case 'connected':
-      return colors.success;
+      return colors.success.main;
     case 'connecting':
     case 'reconnecting':
-      return colors.warning;
+      return colors.warning.main;
     case 'error':
-      return colors.error;
+      return colors.error.main;
     default:
-      return colors.textSecondary;
+      return colors.neutral.text.secondary;
   }
 };
 

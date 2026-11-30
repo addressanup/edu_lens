@@ -1,0 +1,5 @@
+[
+  {"question":"Three quarters is how many eighths?","display":"3/4 = ?/8","answer":"6","spoken":"six","unit":"eighths","denominator":8},
+  {"question":"Two thirds is how many sixths?","display":"2/3 = ?/6","answer":"4","spoken":"four","unit":"sixths","denominator":6},
+  {"question":"Two fifths is how many tenths?","display":"2/5 = ?/10","answer":"4","spoken":"four","unit":"tenths","denominator":10}
+]

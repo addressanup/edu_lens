@@ -2,7 +2,7 @@
 Response Validator for EduLens AI Agent
 
 This module provides validation for AI-generated educational responses to ensure they are:
-- Age-appropriate for the target audience (6-12 years)
+- Age-appropriate for school-age learners
 - Following Socratic method (not giving direct answers)
 - Educational and encouraging
 - Safe and appropriate content
@@ -57,7 +57,7 @@ class ResponseValidator:
 
         Args:
             response: The generated response text
-            age: Student's age (6-12)
+            age: Student's age in years
             subject: Subject area
             expected_type: Expected response type (optional)
 

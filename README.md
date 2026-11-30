@@ -1,31 +1,18 @@
 # EduLens
 
-**An AI learning companion for everyone.**
+**A glasses-based home tutor for students from primary school through high school and their families.**
 
-EduLens helps people understand what they are working on through camera-aware guidance, questions, and spoken explanations. Point a camera at learning material, ask a question, and work through the next step with an AI tutor.
+EduLens helps a student understand the work in front of them and try a new problem independently. Families should be able to get routine homework help without arranging a private tutor. Higher education and independent adult study are future directions. The proposed first student pilot is deliberately small: equivalent fractions for ages 13 and up. Physical testing starts with an adult and invented schoolwork. [Product overview](concept_note.md) · [Meta wearer guidance](https://www.meta.com/ai-glasses/ray-ban-meta-gen-2/)
 
-The product vision covers independent study, everyday curiosity, and developing new skills. Guidance should adapt to a person's knowledge, goals, and preferred pace, without assuming a particular age or educational stage.
+## Try the first lesson
 
-## What is in this repository
+1. In the Android companion, pair the glasses, select their speakers and choose a tutor call name. An optional private learner record keeps practice across sessions. Put the phone away.
+2. Look at a sample page and say, “Nova, why is one half the same as two quarters?” The tutor reads back the question. Say “yes” if it read the right problem. You can also ask to use the built-in example.
+3. On Meta Ray-Ban Display, the lens first shows half of a bar shaded, then compares it to two quarters with the same shaded length. Standard Ray-Ban Meta glasses provide the full spoken explanation. The wearer can interrupt, replay, slow or hide the teaching aid.
+4. Say “my turn.” The model clears and the tutor asks a fresh question, keeps hints off and invites an explanation. Say “end lesson.” The parent report distinguishes the help heard from the unaided answer. On a later day, say “check what I remember” for a different question.
+5. The phone handles configuration, monitoring and reports. A development learner key lets a family preview, flag, export or delete a report and restore confirmed records after a device change. Without a learner key, the phone retains the most recent local report. [Android build and setup](mobile/README.md) · [Working features and beta gaps](docs/engineering/meta-glasses-beta.md)
 
-EduLens is an alpha-stage project. The current implementation includes:
-
-- **Live camera tutoring:** a mobile client streams frames over WebSocket; the backend uses visual context to answer questions and offer hints.
-- **Audio-first guidance:** the mobile client can read tutoring responses aloud.
-- **Text and image questions:** a FastAPI backend exposes tutoring endpoints and a browser demo.
-- **Learning components:** modules for OCR, handwriting recognition, subject reasoning, personalization, and progress tracking.
-- **Configurable AI providers:** integrations for DeepSeek, OpenAI, Anthropic, Google, Azure OpenAI, and Ollama. Capabilities depend on the selected provider and model.
-
-The general-audience positioning is the product direction. Some existing interfaces, prompts, and data models still reflect earlier audience assumptions; their migration is separate from this documentation update. This repository does not yet establish complete support for every subject or learning level.
-
-## How it works
-
-1. Start a learning session in the mobile app or browser demo.
-2. Share a question or camera view of the material you are exploring.
-3. The backend sends the relevant question and visual context to the configured AI service.
-4. EduLens returns guidance; the mobile client can speak the response.
-
-Live camera frames are held in backend memory for the session and cleared when it ends. Frames sent to an external AI provider are also subject to that provider's data handling. Smart glasses are a longer-term direction; the current mobile client uses a phone camera.
+The Meta Wearables Device Access Toolkit supplies camera views and recognized speech. For page reading and guided follow-ups, the lesson server sends recognized words and selected page images to OpenAI **GPT-Realtime-2.1** over its Realtime WebSocket. Android speaks the returned sentences through the glasses. The independent check runs entirely on the lesson server and keeps its answers out of model history. Live model access, physical optics and teaching quality still require a field trial. [Model documentation](https://developers.openai.com/api/docs/models/gpt-realtime-2.1)
 
 ## Local setup
 
@@ -40,27 +27,23 @@ pip install -r requirements.txt
 cp .env.example .env
 ```
 
-Edit `.env` to select `LLM_PROVIDER` and set that provider's API key. The example defaults to DeepSeek. Camera tutoring requires a vision-capable model supported by your provider; check the configuration before starting a live session. Optional audio and security dependencies are listed in `requirements_audio.txt` and `requirements_security.txt`.
+Set `OPENAI_API_KEY` on the server for the glasses hardware check. The browser demo and older text and image endpoints use `LLM_PROVIDER`, which defaults to DeepSeek in the example. Optional audio and security dependencies are listed in `requirements_audio.txt` and `requirements_security.txt`.
 
 Start the backend:
 
 ```bash
-python -m uvicorn src.api.main:app --host 127.0.0.1 --port 8000
+python -m uvicorn src.api.main:app --host 127.0.0.1 --port 8000 --no-proxy-headers --ws-max-size 524288
 ```
 
 - Browser demo: <http://127.0.0.1:8000/demo>
 - API documentation: <http://127.0.0.1:8000/docs>
 - Health endpoint: <http://127.0.0.1:8000/health>
 
-To run the mobile client:
+With no provider key, the glasses can rehearse the built-in lesson, and the server serves the demo and API docs. Live page reading and cloud tutoring report unavailable. Child profiles require a configured database.
 
-```bash
-cd mobile
-npm install
-npm start
-```
+The hardware setup guide covers the native Android build and its development connection over USB or paired Wi-Fi. [Hardware setup](mobile/README.md)
 
-For a phone on a trusted local Wi-Fi network, start the backend with `--host 0.0.0.0` and set the app's server address to `http://<your-computer-LAN-IP>:8000`. Authentication is not yet implemented across the API, so this setup is for local development, not a public deployment.
+The paired Android companion owns live monitoring and home-practice reports. The optional rehearsal record service uses a private database on the development computer. The separate parent app is an older prototype.
 
 ## Repository map
 
@@ -71,8 +54,8 @@ For a phone on a trusted local Wi-Fi network, start the backend with `--host 0.0
 | `src/vision/` | OCR, handwriting, and visual processing |
 | `src/audio/` | Speech recognition, speech synthesis, and audio processing |
 | `src/observation/` | Scene analysis and intervention logic |
-| `mobile/` | Expo mobile camera-tutoring client |
-| `app/` | Earlier companion application |
+| `mobile/` | Android glasses setup, live monitor and session reports |
+| `app/` | Parent companion prototype. Its entry explains where local reports are available. |
 | `web/` | Browser demo |
 | `configs/` | Subsystem configuration |
 | `tests/` | Automated tests |
@@ -82,14 +65,14 @@ The root `agents/`, `orchestrator/`, `core/`, `templates/`, and `cli.py` belong 
 
 ## Development checks
 
-Install development dependencies, then run the local gate:
+The local gate also exercises the audio modules. Install the audio and development dependencies in the activated environment. PyAudio needs PortAudio development headers (Homebrew package `portaudio` on macOS).
 
 ```bash
-pip install -r requirements-dev.txt
+pip install -r requirements_audio.txt -r requirements-dev.txt
 make test-gate
 ```
 
-The gate covers unit, API, AI, safety, and audio suites. Additional integration and performance suites live under `tests/`. GitHub Actions workflows are currently absent; run checks locally before shipping changes. This README does not claim a fresh passing test run.
+The gate covers unit, API, AI, safety, and audio suites. Additional integration and performance suites live under `tests/`. Project checks run locally.
 
 ## Product direction
 

@@ -4,7 +4,6 @@
  * Secure login screen for parent authentication
  * Features:
  * - Email/password authentication
- * - Social login options (Google, Apple)
  * - Input validation and error handling
  * - Forgot password link
  * - Sign up navigation
@@ -24,7 +23,6 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { useAuth } from '../../auth/AuthContext';
-import { SocialLoginButtons } from '../../components/auth/SocialLoginButtons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 
 type Props = NativeStackScreenProps<any, 'Login'>;
@@ -68,7 +66,6 @@ export function LoginScreen({ navigation }: Props): React.JSX.Element {
     setIsLoading(true);
     try {
       await login(email.trim().toLowerCase(), password);
-      // Navigation will be handled by AppNavigator based on auth state
     } catch (error) {
       Alert.alert(
         'Login Failed',
@@ -86,26 +83,6 @@ export function LoginScreen({ navigation }: Props): React.JSX.Element {
 
   const handleSignUp = (): void => {
     navigation.navigate('SignUp');
-  };
-
-  const handleSocialLogin = async (provider: 'google' | 'apple'): Promise<void> => {
-    try {
-      setIsLoading(true);
-      // TODO: Implement actual social login
-      Alert.alert(
-        'Social Login',
-        `${provider.charAt(0).toUpperCase() + provider.slice(1)} login will be implemented with OAuth 2.0`,
-        [{ text: 'OK' }]
-      );
-    } catch (error) {
-      Alert.alert(
-        'Login Failed',
-        `Failed to sign in with ${provider}. Please try again.`,
-        [{ text: 'OK' }]
-      );
-    } finally {
-      setIsLoading(false);
-    }
   };
 
   return (
@@ -195,20 +172,6 @@ export function LoginScreen({ navigation }: Props): React.JSX.Element {
               <Text style={styles.loginButtonText}>Sign In</Text>
             )}
           </TouchableOpacity>
-
-          {/* Social Login Divider */}
-          <View style={styles.divider}>
-            <View style={styles.dividerLine} />
-            <Text style={styles.dividerText}>or continue with</Text>
-            <View style={styles.dividerLine} />
-          </View>
-
-          {/* Social Login Buttons */}
-          <SocialLoginButtons
-            onGooglePress={() => handleSocialLogin('google')}
-            onApplePress={() => handleSocialLogin('apple')}
-            disabled={isLoading}
-          />
 
           {/* Sign Up Link */}
           <View style={styles.signUpContainer}>
@@ -322,21 +285,6 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontSize: 16,
     fontWeight: '600',
-  },
-  divider: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 24,
-  },
-  dividerLine: {
-    flex: 1,
-    height: 1,
-    backgroundColor: '#cbd5e1',
-  },
-  dividerText: {
-    color: '#64748b',
-    fontSize: 14,
-    marginHorizontal: 16,
   },
   signUpContainer: {
     flexDirection: 'row',

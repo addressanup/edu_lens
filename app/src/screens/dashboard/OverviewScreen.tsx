@@ -10,7 +10,6 @@ import {
   StyleSheet,
   ScrollView,
   RefreshControl,
-  TouchableOpacity,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ChildSelector } from '../../components/dashboard/ChildSelector';
@@ -237,30 +236,15 @@ export const OverviewScreen: React.FC = () => {
           />
         </Card>
 
-        {/* Quick Actions */}
-        <View style={styles.quickActions}>
-          <Text style={styles.sectionTitle}>Quick Actions</Text>
-          <View style={styles.actionButtons}>
-            <ActionButton icon="📊" label="View Progress" color="#2196F3" />
-            <ActionButton icon="📋" label="Activity Log" color="#4CAF50" />
-            <ActionButton icon="🏆" label="Achievements" color="#FFC107" />
-            <ActionButton icon="⚙️" label="Settings" color="#9E9E9E" />
-          </View>
-        </View>
-
         {/* Recent Sessions */}
         <View style={styles.recentSection}>
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>Recent Sessions</Text>
-            <TouchableOpacity>
-              <Text style={styles.viewAllText}>View All</Text>
-            </TouchableOpacity>
           </View>
           {recentActivities.map((activity) => (
             <ActivityItem
               key={activity.id}
               activity={activity}
-              onPress={() => console.log('Activity pressed:', activity.id)}
             />
           ))}
         </View>
@@ -280,21 +264,6 @@ const StatBox: React.FC<{
     <Text style={[styles.statValue, { color }]}>{value}</Text>
     <Text style={styles.statLabel}>{label}</Text>
   </View>
-);
-
-const ActionButton: React.FC<{
-  icon: string;
-  label: string;
-  color: string;
-}> = ({ icon, label, color }) => (
-  <TouchableOpacity style={styles.actionButton} activeOpacity={0.7}>
-    <View style={[styles.actionIcon, { backgroundColor: `${color}20` }]}>
-      <Text style={styles.actionIconText}>{icon}</Text>
-    </View>
-    <Text style={styles.actionLabel} numberOfLines={2}>
-      {label}
-    </Text>
-  </TouchableOpacity>
 );
 
 const styles = StyleSheet.create({
@@ -369,44 +338,6 @@ const styles = StyleSheet.create({
   chartCard: {
     marginBottom: 16,
   },
-  quickActions: {
-    marginBottom: 20,
-  },
-  actionButtons: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginTop: 12,
-    gap: 8,
-  },
-  actionButton: {
-    flex: 1,
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
-    padding: 12,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 2,
-    elevation: 2,
-  },
-  actionIcon: {
-    width: 48,
-    height: 48,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 8,
-  },
-  actionIconText: {
-    fontSize: 24,
-  },
-  actionLabel: {
-    fontSize: 11,
-    fontWeight: '500',
-    color: '#333333',
-    textAlign: 'center',
-  },
   recentSection: {
     marginBottom: 16,
   },
@@ -415,10 +346,5 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: 12,
-  },
-  viewAllText: {
-    fontSize: 13,
-    color: '#4A90A4',
-    fontWeight: '600',
   },
 });

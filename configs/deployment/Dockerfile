@@ -44,6 +44,7 @@ ENV PATH="/opt/venv/bin:$PATH"
 COPY src/ /app/src/
 COPY configs/ /app/configs/
 COPY models/ /app/models/
+COPY data/curriculum/ /app/data/curriculum/
 COPY web/ /app/web/
 # NOTE: no .env is baked into the image (gitignored + secrets must come from the
 # runtime environment: docker run -e, compose env_file, or orchestrator secrets).

@@ -428,12 +428,12 @@ class UsageController:
                 state = json.load(f)
 
             self.daily_limits = {
-                DayOfWeek(day): limit for day, limit in state.get("daily_limits", {}).items()
+                DayOfWeek(int(day)): limit for day, limit in state.get("daily_limits", {}).items()
             }
 
             self.schedules = {
                 DayOfWeek(int(day)): [
-                    (datetime.fromisoformat(s).time(), datetime.fromisoformat(e).time())
+                    (time.fromisoformat(s), time.fromisoformat(e))
                     for s, e in ranges
                 ]
                 for day, ranges in state.get("schedules", {}).items()

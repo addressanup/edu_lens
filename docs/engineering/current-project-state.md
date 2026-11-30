@@ -1,5 +1,7 @@
-# EduLens — Current Project State
+# EduLens — August 2026 engineering snapshot
 
+> Historical snapshot. See the [current project overview](../../README.md) for setup and product direction.
+>
 > Brownfield continuation baseline. Established 2026-08-22 from repository evidence at
 > commit `f4861d1` plus the uncommitted working tree. Facts are separated from
 > assumptions; every material claim cites evidence. An engineer should be able to

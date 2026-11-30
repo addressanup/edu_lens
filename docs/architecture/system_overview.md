@@ -1,5 +1,7 @@
 # EduLens System Architecture Overview
 
+The following diagrams describe the original architecture. The Android prototype uses a Meta wearable session for camera, speech and optional display, a local streaming tutor, and a phone companion for configuration and reports. [Current implementation and beta plan](../engineering/meta-glasses-beta.md)
+
 ## Executive Summary
 
 EduLens is an AI-powered smart glasses platform designed to enhance educational experiences through real-time visual and audio processing, contextual AI assistance, and privacy-preserving technology. This document outlines the high-level system architecture, component interactions, data flows, and deployment strategies.
@@ -469,8 +471,8 @@ python -m edulens.main --config configs/local.yaml
 
 - [Component Interfaces](./component_interfaces.md)
 - [Deployment Guide](./deployment_guide.md)
-- [API Documentation](../api/README.md)
-- [Security Architecture](./security_architecture.md)
+- [API setup and interactive documentation](../../README.md#local-setup)
+- [Secure device communication](../../src/security/README.md)
 
 ---
 

@@ -49,12 +49,7 @@ addopts = [
     "-v",                           # Verbose output
     "--strict-markers",             # Ensure all markers are registered
     "--tb=short",                   # Shorter traceback format
-    "--cov=src",                    # Coverage for src directory
-    "--cov=core",                   # Coverage for core directory
-    "--cov=orchestrator",           # Coverage for orchestrator
-    "--cov=agents",                 # Coverage for agents
-    "--cov=utils",                  # Coverage for utils
-    "--cov=database",               # Coverage for database
+    "--cov",                            # Use [tool.coverage.run] sources
     "--cov-report=term-missing",    # Show missing lines in terminal
     "--cov-report=html:htmlcov",    # Generate HTML coverage report
     "--cov-report=xml",             # Generate XML coverage report for CI

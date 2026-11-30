@@ -301,7 +301,7 @@ fixture_path = Path("tests") / "fixtures" / "audio" / "sample.wav"
 ## Additional Resources
 
 - [Pytest Fixtures Documentation](https://docs.pytest.org/en/stable/fixture.html)
-- [EduLens Testing Guide](../README.md)
+- [Development checks](../../README.md#development-checks)
 - [Conftest.py Fixtures](../conftest.py)
 
 ## Questions?

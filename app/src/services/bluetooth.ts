@@ -27,14 +27,13 @@ const EDULENS_BATTERY_CHAR_UUID = 'edu10005-0000-1000-8000-00805f9b34fb';
 class BluetoothService {
   private manager: BleManager;
   private connectedDevices: Map<string, Device>;
-  private scanSubscription: Subscription | null;
+  private scanning = false;
   private notificationSubscriptions: Map<string, Subscription>;
   private statusUpdateCallbacks: Map<string, (status: DeviceStatus) => void>;
 
   constructor() {
     this.manager = new BleManager();
     this.connectedDevices = new Map();
-    this.scanSubscription = null;
     this.notificationSubscriptions = new Map();
     this.statusUpdateCallbacks = new Map();
 
@@ -90,14 +89,15 @@ class BluetoothService {
       }
 
       // Stop any existing scan
-      if (this.scanSubscription) {
+      if (this.scanning) {
         this.stopScan();
       }
 
       const { useDeviceStore } = await import('../store/slices/deviceSlice');
 
       // Start scanning for EduLens devices
-      this.scanSubscription = this.manager.startDeviceScan(
+      this.scanning = true;
+      await this.manager.startDeviceScan(
         [EDULENS_SERVICE_UUID],
         {
           allowDuplicates: false,
@@ -116,7 +116,7 @@ class BluetoothService {
               name: device.name,
               rssi: device.rssi || -100,
               serviceUUIDs: device.serviceUUIDs || [],
-              manufacturerData: device.manufacturerData,
+              manufacturerData: device.manufacturerData ?? undefined,
               isConnectable: true,
             };
 
@@ -126,15 +126,16 @@ class BluetoothService {
         }
       );
     } catch (error) {
+      this.scanning = false;
       console.error('Failed to start scan:', error);
       throw error;
     }
   }
 
   stopScan(): void {
-    if (this.scanSubscription) {
+    if (this.scanning) {
       this.manager.stopDeviceScan();
-      this.scanSubscription = null;
+      this.scanning = false;
     }
   }
 

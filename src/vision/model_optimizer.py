@@ -25,7 +25,7 @@ import numpy as np
 try:
     import torch
     import torch.nn as nn
-    from torch.quantization import convert, prepare, quantize_dynamic, quantize_static
+    from torch.ao.quantization import convert, prepare, quantize_dynamic
 except ImportError:
     torch = None
     nn = None

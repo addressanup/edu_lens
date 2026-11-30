@@ -125,11 +125,11 @@ class TestAudioUtilities(unittest.TestCase):
 
     def test_normalize_audio(self):
         """Test audio normalization."""
-        audio = np.random.randn(1000).astype(np.float32) * 0.1
+        audio = np.linspace(-0.05, 0.05, 1000, dtype=np.float32)
         normalized = normalize_audio(audio, target_db=-20.0)
 
-        # Check that normalization increased amplitude
-        self.assertGreater(np.abs(normalized).max(), np.abs(audio).max())
+        rms = np.sqrt(np.mean(normalized**2))
+        self.assertAlmostEqual(20 * np.log10(rms), -20.0, places=4)
 
         # Check clipping
         self.assertLessEqual(np.abs(normalized).max(), 1.0)

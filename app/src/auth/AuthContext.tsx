@@ -5,7 +5,7 @@
 
 import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
 import type { ReactNode } from 'react';
-import { childrenApi, type ChildProfile as ApiChildProfile, type ChildCreate } from '../services/api';
+import { childrenApi, type ChildCreate } from '../services/api';
 
 interface User {
   id: string;
@@ -69,44 +69,8 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     checkAuthStatus();
   }, []);
 
-  const login = useCallback(async (email: string, password: string) => {
-    setState(prev => ({ ...prev, isLoading: true }));
-    try {
-      // TODO: Implement actual auth API call
-      // const response = await authService.login(email, password);
-      // await SecureStorage.set('auth_token', response.token);
-
-      // For now, create user and fetch children from backend
-      const userId = '1'; // Would come from auth response
-
-      // Fetch existing children from backend
-      const childrenResponse = await childrenApi.list(userId);
-      const children: ChildProfile[] = childrenResponse.success && childrenResponse.data
-        ? childrenResponse.data.map(c => ({
-            id: c.id,
-            name: c.name,
-            age: c.age,
-            grade: c.grade,
-            language: c.language || 'en',  // Include language, default to English
-          }))
-        : [];
-
-      const user: User = {
-        id: userId,
-        email,
-        name: 'Parent',
-        children,
-      };
-
-      setState({
-        user,
-        isLoading: false,
-        isAuthenticated: true,
-      });
-    } catch (error) {
-      setState(prev => ({ ...prev, isLoading: false }));
-      throw error;
-    }
+  const login = useCallback(async () => {
+    throw new Error('Parent sign-in is unavailable in this build.');
   }, []);
 
   const logout = useCallback(async () => {

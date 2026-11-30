@@ -6,37 +6,16 @@ Provides shared fixtures and utilities for integration testing across components
 
 import asyncio
 import io
-import tempfile
-from pathlib import Path
-from typing import Any, AsyncGenerator, Dict, Generator
-from unittest.mock import AsyncMock, MagicMock, Mock, patch
+from unittest.mock import AsyncMock, Mock
 
 import numpy as np
 import pytest
 from PIL import Image
 
-# Import EduLens components
-try:
-    from src.audio.speech_recognizer import (
-        SpeechConfig,
-        SpeechRecognizer,
-        TranscriptionResult,
-        WordTimestamp,
-    )
-    from src.audio.tts_engine import TTSBackend, TTSConfig, TTSEngine
-    from src.audio.wake_word_engine import DetectionResult, WakeWordDetector
-    from src.integration.context_builder import ContextBuilder
-    from src.integration.vision_to_ai_bridge import ContentType, SubjectArea, VisionToAIBridge
-    from src.integration.voice_to_ai_bridge import QueryIntent, VoiceToAIBridge
-    from src.pipeline.session_manager import InteractionType, SessionManager, SessionState
-    from src.privacy.auto_deletion import AutoDeletionPolicy
-    from src.privacy.data_minimizer import DataMinimizer, MinimizationLevel
-    from src.vision.handwriting_engine import HandwritingRecognizer
-    from src.vision.layout_analyzer import LayoutAnalyzer
-    from src.vision.ocr_engine import OCREngine
-except ImportError:
-    # Allow tests to run even if imports fail
-    pass
+from src.integration.vision_to_ai_bridge import VisionToAIBridge
+from src.integration.voice_to_ai_bridge import VoiceToAIBridge
+from src.pipeline.session_manager import SessionManager
+from src.privacy.data_minimizer import DataMinimizer
 
 
 # ============================================================================
@@ -130,6 +109,8 @@ def mock_wake_word_detector():
 @pytest.fixture
 async def mock_speech_recognizer():
     """Mock speech recognizer."""
+    from src.audio.speech_recognizer import TranscriptionResult, WordTimestamp
+
     recognizer = Mock()
 
     async def mock_transcribe(audio, **kwargs):
@@ -209,19 +190,13 @@ def mock_ai_client():
 @pytest.fixture
 def vision_to_ai_bridge():
     """Create VisionToAIBridge instance."""
-    try:
-        return VisionToAIBridge()
-    except:
-        return Mock()
+    return VisionToAIBridge()
 
 
 @pytest.fixture
 def voice_to_ai_bridge():
     """Create VoiceToAIBridge instance."""
-    try:
-        return VoiceToAIBridge()
-    except:
-        return Mock()
+    return VoiceToAIBridge()
 
 
 # ============================================================================
@@ -232,31 +207,19 @@ def voice_to_ai_bridge():
 @pytest.fixture
 def session_manager():
     """Create SessionManager instance."""
-    try:
-        return SessionManager(
-            max_concurrent_sessions=1,
-            default_max_duration_minutes=120,
-            default_idle_timeout_minutes=5,
-        )
-    except:
-        return Mock()
+    return SessionManager(
+        max_concurrent_sessions=1,
+        default_max_duration_minutes=120,
+        default_idle_timeout_minutes=5,
+    )
+
 
 
 @pytest.fixture
 def active_session(session_manager):
     """Create an active tutoring session."""
-    try:
-        session = session_manager.create_session(
-            student_id="TEST_STUDENT_001",
-            on_state_change=None,
-        )
-        return session
-    except:
-        mock_session = Mock()
-        mock_session.session_id = "test_session_001"
-        mock_session.student_id = "TEST_STUDENT_001"
-        mock_session.state = SessionState.IDLE
-        return mock_session
+    return session_manager.create_session(student_id="TEST_STUDENT_001")
+
 
 
 # ============================================================================
@@ -267,10 +230,7 @@ def active_session(session_manager):
 @pytest.fixture
 def data_minimizer():
     """Create DataMinimizer instance."""
-    try:
-        return DataMinimizer(default_minimization_level=MinimizationLevel.STANDARD)
-    except:
-        return Mock()
+    return DataMinimizer()
 
 
 @pytest.fixture

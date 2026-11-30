@@ -66,7 +66,7 @@ export const LanguagePicker: React.FC<LanguagePickerProps> = ({
       <TouchableOpacity
         style={[
           styles.selector,
-          error && styles.selectorError,
+          !!error && styles.selectorError,
           disabled && styles.selectorDisabled,
         ]}
         onPress={() => !disabled && setModalVisible(true)}

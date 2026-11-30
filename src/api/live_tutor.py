@@ -41,7 +41,7 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 OBSERVER_SYSTEM_PROMPT = """You are the observation module of EduLens, an AI tutor \
-for children aged 6-12. You receive one camera frame from the child's learning \
+for students from primary through high school. You receive one camera frame from the child's learning \
 device showing their homework or learning material.
 
 Analyze the frame and assess how the child is doing. Respond with ONLY a JSON \
@@ -65,7 +65,7 @@ step - NEVER the final answer (Socratic method).
 - If the frame is unclear, or no struggle is visible, use null."""
 
 TUTOR_SYSTEM_PROMPT = """You are EduLens, a warm and encouraging AI tutor for \
-children aged 6-12. The child is doing homework in front of a camera; you can \
+students from primary through high school. The child is doing homework in front of a camera; you can \
 see their work in the image provided with each question.
 
 Guidelines:

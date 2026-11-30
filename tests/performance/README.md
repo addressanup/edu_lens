@@ -102,19 +102,17 @@ python benchmarks.py --save-baseline
 
 ### 1. test_latency_benchmarks.py
 
-Tests response time across all major operations:
+Measures response time for the local OCR, speech recognition and speech synthesis components.
 
 - **OCR Latency**: Cold start, warm, preprocessing, text recognition
 - **ASR Latency**: Transcription, streaming, model loading
 - **TTS Latency**: Short/medium text, cache hits
-- **AI Response Latency**: Simple queries, context handling
-- **E2E Latency**: Complete voice query flow, OCR query flow
 - **Percentile Analysis**: P50, P95, P99 measurements
 
 **Key Tests:**
 - `test_ocr_cold_start_latency` - Initial OCR processing time
 - `test_asr_realtime_factor` - ASR speed vs audio duration
-- `test_e2e_voice_query_latency` - Complete interaction latency
+- `test_tts_short_synthesis_latency` - Short speech synthesis time
 
 ### 2. test_memory_usage.py
 

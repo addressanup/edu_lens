@@ -1,7 +1,6 @@
 # Next Delivery Slice — Land the Live-Tutoring Vertical
 
-> Implementation-ready specification. Companion context:
-> `docs/engineering/current-project-state.md`. Status: READY FOR IMPLEMENTATION.
+> August 2026 delivery specification for the phone-camera prototype. The November hardware milestone and release criteria are in the [Ray-Ban Meta beta plan](meta-glasses-beta.md).
 
 ## Outcome
 

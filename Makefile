@@ -11,6 +11,7 @@
 # Python interpreter
 PYTHON := python3
 PIP := $(PYTHON) -m pip
+COMPOSE := docker compose -f configs/deployment/docker-compose.yml
 
 # Project directories
 SRC_DIRS := src core orchestrator agents utils database
@@ -81,10 +82,10 @@ install-dev: ## Install development dependencies
 	@echo "Installing development dependencies..."
 	$(PIP) install --upgrade pip setuptools wheel
 	$(PIP) install -r requirements.txt
-	$(PIP) install -r requirements-dev.txt
+	$(PIP) install -r requirements_audio.txt -r requirements-dev.txt
 	@echo "✓ Development dependencies installed"
 
-install-all: install install-dev ## Install all dependencies
+install-all: install-dev ## Install all dependencies
 
 # ============================================================================
 # Testing
@@ -286,25 +287,25 @@ db-history: ## Show migration history
 
 docker-up: ## Start Docker services
 	@echo "Starting Docker services..."
-	docker-compose up -d
+	$(COMPOSE) up -d
 	@echo "✓ Docker services started"
 
 docker-down: ## Stop Docker services
 	@echo "Stopping Docker services..."
-	docker-compose down
+	$(COMPOSE) down
 	@echo "✓ Docker services stopped"
 
 docker-logs: ## Show Docker logs
-	docker-compose logs -f
+	$(COMPOSE) logs -f
 
 docker-ps: ## Show running Docker containers
-	docker-compose ps
+	$(COMPOSE) ps
 
 docker-rebuild: ## Rebuild and restart Docker services
 	@echo "Rebuilding Docker services..."
-	docker-compose down
-	docker-compose build --no-cache
-	docker-compose up -d
+	$(COMPOSE) down
+	$(COMPOSE) build --no-cache
+	$(COMPOSE) up -d
 	@echo "✓ Docker services rebuilt"
 
 # ============================================================================
@@ -313,7 +314,7 @@ docker-rebuild: ## Rebuild and restart Docker services
 
 run-dev: ## Run development server
 	@echo "Starting development server..."
-	$(PYTHON) cli.py --dev
+	$(PYTHON) -m uvicorn src.api.main:app --host 127.0.0.1 --port 8000 --reload
 
 run-cli: ## Run CLI tool
 	@echo "Running CLI..."

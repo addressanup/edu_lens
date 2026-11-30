@@ -13,8 +13,8 @@ import {
   ObservationEvent,
   SessionStats,
 } from '../services/realtimeStream';
-import { useAuth } from '../auth/AuthContext';
-import { api } from '../services/api';
+import { useAuthStore } from '../store/slices/authSlice';
+import { apiService } from '../services/api';
 
 // Types
 export interface LiveMonitorState {
@@ -51,7 +51,8 @@ const MAX_EVENTS = 50;
  */
 export function useLiveMonitor(childId?: string): LiveMonitorState & LiveMonitorActions {
   // Auth context for token
-  const { user, token } = useAuth();
+  const user = useAuthStore(state => state.user);
+  const token = useAuthStore(state => state.tokens?.accessToken);
 
   // State
   const [isConnected, setIsConnected] = useState(false);
@@ -122,11 +123,12 @@ export function useLiveMonitor(childId?: string): LiveMonitorState & LiveMonitor
    */
   const findActiveSession = useCallback(async (targetChildId: string): Promise<string | null> => {
     try {
-      const response = await api.get('/api/v1/parent/sessions', {
+      if (!user?.id) return null;
+      const response = await apiService.get<{ sessions: { child_id: string; session_id: string; state: string }[] }>('/v1/parent/sessions', {
         params: { parent_id: user?.id },
       });
 
-      const sessions = response.data.sessions || [];
+      const sessions = response.data?.sessions || [];
       const activeSession = sessions.find(
         (s: { child_id: string; state: string }) =>
           s.child_id === targetChildId && s.state === 'observing'
@@ -190,10 +192,7 @@ export function useLiveMonitor(childId?: string): LiveMonitorState & LiveMonitor
       return;
     }
 
-    // Get child's language (default to 'en')
-    const language = sessionStats?.childId ? 'en' : 'en'; // TODO: Get from child profile
-
-    realtimeStreamService.sendTextMessage(text, language);
+    realtimeStreamService.sendTextMessage(text, 'en');
 
     // Add to events as sent message
     setEvents((prev) => [
@@ -204,7 +203,7 @@ export function useLiveMonitor(childId?: string): LiveMonitorState & LiveMonitor
       },
       ...prev,
     ].slice(0, MAX_EVENTS));
-  }, [isConnected, sessionStats?.childId]);
+  }, [isConnected]);
 
   /**
    * Send voice message to child

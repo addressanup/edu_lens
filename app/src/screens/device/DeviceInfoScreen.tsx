@@ -56,7 +56,7 @@ export function DeviceInfoScreen({ route, navigation }: Props): React.JSX.Elemen
   });
 
   const [refreshing, setRefreshing] = useState(false);
-  const [isConnected, setIsConnected] = useState(true);
+  const [isConnected, setIsConnected] = useState(false);
 
   useEffect(() => {
     loadDeviceInfo();
@@ -138,7 +138,7 @@ export function DeviceInfoScreen({ route, navigation }: Props): React.JSX.Elemen
 
         {/* Device Name */}
         <Text style={styles.deviceName}>{deviceDetails.name}</Text>
-        <Text style={styles.deviceModel}>{deviceDetails.model}</Text>
+        {isConnected && <Text style={styles.deviceModel}>{deviceDetails.model}</Text>}
 
         {/* Connection Status */}
         <View style={styles.statusContainer}>
@@ -148,73 +148,75 @@ export function DeviceInfoScreen({ route, navigation }: Props): React.JSX.Elemen
           />
         </View>
 
-        {/* Battery Section */}
-        <View style={styles.section}>
-          <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Battery</Text>
-            <BatteryIndicator
-              level={deviceDetails.batteryLevel}
-              isCharging={deviceDetails.isCharging}
-              size="medium"
-              showPercentage={true}
+        {isConnected && <>
+          {/* Battery Section */}
+          <View style={styles.section}>
+            <View style={styles.sectionHeader}>
+              <Text style={styles.sectionTitle}>Battery</Text>
+              <BatteryIndicator
+                level={deviceDetails.batteryLevel}
+                isCharging={deviceDetails.isCharging}
+                size="medium"
+                showPercentage={true}
+              />
+            </View>
+            {deviceDetails.isCharging && (
+              <Text style={styles.chargingText}>Charging</Text>
+            )}
+          </View>
+
+          {/* Device Information */}
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Device Information</Text>
+
+            <InfoRow label="Firmware Version" value={deviceDetails.firmwareVersion} />
+            <InfoRow label="Serial Number" value={deviceDetails.serialNumber} />
+            <InfoRow
+              label="Last Synced"
+              value={deviceDetails.lastSync.toLocaleTimeString()}
             />
+            <InfoRow label="Uptime" value={formatUptime(deviceDetails.uptime)} />
           </View>
-          {deviceDetails.isCharging && (
-            <Text style={styles.chargingText}>Charging</Text>
-          )}
-        </View>
 
-        {/* Device Information */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Device Information</Text>
+          {/* Connectivity */}
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Connectivity</Text>
 
-          <InfoRow label="Firmware Version" value={deviceDetails.firmwareVersion} />
-          <InfoRow label="Serial Number" value={deviceDetails.serialNumber} />
-          <InfoRow
-            label="Last Synced"
-            value={deviceDetails.lastSync.toLocaleTimeString()}
-          />
-          <InfoRow label="Uptime" value={formatUptime(deviceDetails.uptime)} />
-        </View>
+            <View style={styles.infoRow}>
+              <Text style={styles.infoLabel}>Wi-Fi</Text>
+              <View style={styles.infoValueContainer}>
+                <View
+                  style={[
+                    styles.statusDot,
+                    {
+                      backgroundColor: deviceDetails.wifiConnected
+                        ? '#4CAF50'
+                        : '#9E9E9E',
+                    },
+                  ]}
+                />
+                <Text style={styles.infoValue}>
+                  {deviceDetails.wifiConnected ? 'Connected' : 'Disconnected'}
+                </Text>
+              </View>
+            </View>
 
-        {/* Connectivity */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Connectivity</Text>
-
-          <View style={styles.infoRow}>
-            <Text style={styles.infoLabel}>Wi-Fi</Text>
-            <View style={styles.infoValueContainer}>
-              <View
-                style={[
-                  styles.statusDot,
-                  {
-                    backgroundColor: deviceDetails.wifiConnected
-                      ? '#4CAF50'
-                      : '#9E9E9E',
-                  },
-                ]}
-              />
-              <Text style={styles.infoValue}>
-                {deviceDetails.wifiConnected ? 'Connected' : 'Disconnected'}
-              </Text>
+            <View style={styles.infoRow}>
+              <Text style={styles.infoLabel}>Bluetooth</Text>
+              <View style={styles.infoValueContainer}>
+                <View
+                  style={[
+                    styles.statusDot,
+                    { backgroundColor: isConnected ? '#4CAF50' : '#9E9E9E' },
+                  ]}
+                />
+                <Text style={styles.infoValue}>
+                  {isConnected ? 'Connected' : 'Disconnected'}
+                </Text>
+              </View>
             </View>
           </View>
-
-          <View style={styles.infoRow}>
-            <Text style={styles.infoLabel}>Bluetooth</Text>
-            <View style={styles.infoValueContainer}>
-              <View
-                style={[
-                  styles.statusDot,
-                  { backgroundColor: isConnected ? '#4CAF50' : '#9E9E9E' },
-                ]}
-              />
-              <Text style={styles.infoValue}>
-                {isConnected ? 'Connected' : 'Disconnected'}
-              </Text>
-            </View>
-          </View>
-        </View>
+        </>}
 
         {/* Quick Actions */}
         <View style={styles.section}>
@@ -240,8 +242,7 @@ export function DeviceInfoScreen({ route, navigation }: Props): React.JSX.Elemen
         </View>
       </ScrollView>
 
-      {/* Disconnect Button */}
-      <View style={styles.footer}>
+      {isConnected && <View style={styles.footer}>
         <TouchableOpacity
           style={styles.disconnectButton}
           onPress={handleDisconnect}
@@ -249,7 +250,7 @@ export function DeviceInfoScreen({ route, navigation }: Props): React.JSX.Elemen
         >
           <Text style={styles.disconnectButtonText}>Disconnect Device</Text>
         </TouchableOpacity>
-      </View>
+      </View>}
     </View>
   );
 }

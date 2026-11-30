@@ -16,6 +16,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 import pytest
 
+from src.pipeline.session_manager import InteractionType
 from src.privacy.data_minimizer import (
     DataMinimizer,
     MinimizationLevel,
@@ -292,7 +293,7 @@ class TestNoPersistentRawData:
         # Record interaction
         session_manager.record_interaction(
             session_id=active_session.session_id,
-            interaction_type="PROBLEM_HELP",
+            interaction_type=InteractionType.PROBLEM_HELP,
             visual_context="Problem: What is 2+3?",
             student_query="How do I solve this?",
             tutor_response="Let's think about it together.",

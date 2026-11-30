@@ -69,17 +69,17 @@ const getEventLabel = (type: string): string => {
 const getEventColor = (type: string): string => {
   switch (type) {
     case 'struggle_detected':
-      return colors.warning;
+      return colors.warning.main;
     case 'intervention':
-      return colors.info;
+      return colors.info.main;
     case 'encouragement_sent':
     case 'encouragement':
-      return colors.success;
+      return colors.success.main;
     case 'parent_message_sent':
     case 'parent_voice_sent':
-      return colors.primary;
+      return colors.primary.main;
     default:
-      return colors.textSecondary;
+      return colors.neutral.text.secondary;
   }
 };
 
@@ -99,12 +99,12 @@ const ActivityFeed: React.FC<ActivityFeedProps> = ({ events }) => {
         </View>
         <View style={styles.eventContent}>
           <Text style={styles.eventLabel}>{getEventLabel(item.type)}</Text>
-          {item.payload?.text && (
+          {typeof item.payload?.text === 'string' && (
             <Text style={styles.eventText} numberOfLines={2}>
               {String(item.payload.text)}
             </Text>
           )}
-          {item.payload?.message && (
+          {typeof item.payload?.message === 'string' && (
             <Text style={styles.eventText} numberOfLines={2}>
               {String(item.payload.message)}
             </Text>
@@ -144,14 +144,14 @@ const ActivityFeed: React.FC<ActivityFeedProps> = ({ events }) => {
 const styles = StyleSheet.create({
   container: {
     margin: spacing.md,
-    backgroundColor: colors.cardBackground,
+    backgroundColor: colors.neutral.surface,
     borderRadius: 12,
     padding: spacing.md,
   },
   title: {
     fontSize: 16,
     fontWeight: '600',
-    color: colors.text,
+    color: colors.neutral.text.primary,
     marginBottom: spacing.sm,
   },
   list: {
@@ -163,14 +163,14 @@ const styles = StyleSheet.create({
   },
   emptyText: {
     fontSize: 14,
-    color: colors.textSecondary,
+    color: colors.neutral.text.secondary,
   },
   eventItem: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     paddingVertical: spacing.sm,
     borderBottomWidth: 1,
-    borderBottomColor: colors.border,
+    borderBottomColor: colors.neutral.border,
   },
   eventIcon: {
     width: 28,
@@ -183,7 +183,7 @@ const styles = StyleSheet.create({
   eventIconText: {
     fontSize: 14,
     fontWeight: 'bold',
-    color: colors.white,
+    color: colors.neutral.white,
   },
   eventContent: {
     flex: 1,
@@ -191,16 +191,16 @@ const styles = StyleSheet.create({
   eventLabel: {
     fontSize: 14,
     fontWeight: '500',
-    color: colors.text,
+    color: colors.neutral.text.primary,
   },
   eventText: {
     fontSize: 12,
-    color: colors.textSecondary,
+    color: colors.neutral.text.secondary,
     marginTop: 2,
   },
   eventTime: {
     fontSize: 12,
-    color: colors.textSecondary,
+    color: colors.neutral.text.secondary,
   },
 });
 

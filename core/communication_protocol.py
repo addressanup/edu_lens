@@ -14,7 +14,8 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
-from pydantic import BaseModel, Field, ValidationError, validator
+from pydantic import BaseModel, Field, validator
+from pydantic import ValidationError as PydanticValidationError
 
 
 class MessageType(str, Enum):
@@ -402,7 +403,7 @@ class CommunicationProtocol:
         if schema_class:
             try:
                 schema_class(**payload)
-            except ValidationError as e:
+            except PydanticValidationError as e:
                 for error in e.errors():
                     loc = ".".join(str(l) for l in error["loc"])
                     errors.append(f"Payload.{loc}: {error['msg']}")

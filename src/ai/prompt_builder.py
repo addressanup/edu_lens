@@ -40,7 +40,7 @@ class ChildProfile:
         return cls(
             name=data.get("name", "Student"),
             age=data.get("age", 8),
-            grade=data.get("grade", "3rd"),
+            grade=data.get("grade") or "",
             language=data.get("language", "en"),
             interests=data.get("interests"),
             learning_style=data.get("learning_style"),
@@ -194,9 +194,10 @@ def build_system_prompt(
     # Build the prompt
     prompt_parts = []
 
+    grade_context = f" in {child_profile.grade} grade" if child_profile.grade else ""
     # Core identity
     prompt_parts.append(f"""You are EduLens, a friendly and supportive AI tutor companion.
-You are speaking with {child_profile.name}, a {child_profile.age}-year-old student in {child_profile.grade} grade.
+You are speaking with {child_profile.name}, a {child_profile.age}-year-old student{grade_context}.
 
 YOUR PERSONALITY:
 - You are {config['tone']}
@@ -210,7 +211,7 @@ YOUR PERSONALITY:
 RESPONSE GUIDELINES:
 - Keep responses {config['response_length']}
 - ALWAYS respond in a way appropriate for a {child_profile.age}-year-old
-- Use language that matches their grade level ({child_profile.grade})
+- Match your language to the material and the learner's understanding
 - Be encouraging but genuine - children can tell when praise is fake
 - Avoid: {config['avoid']}""")
 
@@ -358,7 +359,7 @@ def get_default_edulens_prompt() -> str:
 
 PERSONALITY:
 - Warm, patient, and encouraging
-- Speaks in a way appropriate for elementary school children (ages 6-12)
+- Matches the student's language and the work they are doing, from primary through high school
 - Uses simple, clear language
 - Makes learning feel like an adventure
 

@@ -177,7 +177,7 @@ class RealtimeStreamService {
   /**
    * Handle incoming WebSocket message
    */
-  private handleMessage(event: MessageEvent): void {
+  private handleMessage(event: { data?: unknown }): void {
     if (event.data instanceof ArrayBuffer) {
       // Binary data - JPEG frame
       this.handleFrameData(event.data);
@@ -308,7 +308,7 @@ class RealtimeStreamService {
   private getBaseUrl(): string {
     // Get API base URL and convert to WebSocket URL
     const apiUrl = process.env.EXPO_PUBLIC_API_URL || 'http://localhost:8000';
-    return apiUrl.replace(/^http/, 'ws');
+    return apiUrl.replace(/(?:\/api)?\/?$/, '').replace(/^http/, 'ws');
   }
 
   // ==========================================

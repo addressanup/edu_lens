@@ -17,6 +17,8 @@ from typing import AsyncGenerator, Dict, List, Optional, Tuple, Union
 
 import numpy as np
 
+from .voice_persona import VoicePersona
+
 try:
     import pyttsx3
 

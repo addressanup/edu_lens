@@ -1,5 +1,8 @@
 """Tests for multimodal LLM service support (DeepSeek vision)."""
 
+import json
+
+import httpx
 import pytest
 
 from src.ai.llm_service import (
@@ -76,7 +79,7 @@ class TestGenerateWithImage:
             detail="low",
         )
         assert resp.content == "ok"
-        assert capturing_service.captured["model"] == "deepseek-v4-flash-vision-exp"
+        assert capturing_service.captured["model"] == "deepseek-flash"
 
         blocks = capturing_service.captured["messages"][-1].content
         assert blocks[0] == {"type": "text", "text": "describe"}
@@ -132,3 +135,31 @@ class TestSafetyFilterWithImages:
 
         assert filtered[0].role == "system"
         assert filtered[1].has_image()
+
+
+@pytest.mark.asyncio
+async def test_deepseek_vision_stream_preserves_image_and_closes_on_interrupt(monkeypatch):
+    import openai
+
+    requests = []
+
+    def respond(request):
+        assert request.method == "POST" and str(request.url) == "https://api.deepseek.com/chat/completions"
+        requests.append(json.loads(request.content))
+        chunk = {"id": "lesson", "created": 1, "model": "deepseek-flash", "object": "chat.completion.chunk",
+                 "choices": [{"index": 0, "delta": {"content": "First sentence."}}]}
+        return httpx.Response(200, headers={"Content-Type": "text/event-stream"},
+                              text=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n")
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    sdk = openai.AsyncOpenAI
+    monkeypatch.setattr(openai, "AsyncOpenAI", lambda **kwargs: sdk(http_client=client, **kwargs))
+    service = LLMService(provider="deepseek", api_key="local-test")
+    stream = service.generate_stream([make_image_message()], model=service._provider.vision_model)
+    assert await anext(stream) == "First sentence."
+    await stream.aclose()
+    assert client.is_closed
+    call, = requests
+    assert call["stream"] and call["model"] == service._provider.vision_model
+    assert "AI tutor for children" in call["messages"][0]["content"]
+    assert call["messages"][-1]["content"] == make_image_message().content

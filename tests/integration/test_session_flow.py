@@ -195,7 +195,7 @@ class TestMultiTurnConversations:
         # Question 1
         session_manager.record_interaction(
             session_id=session_id,
-            interaction_type=InteractionType.EXPLAIN_CONCEPT,
+            interaction_type=InteractionType.CONCEPT_EXPLANATION,
             student_query="What is addition?",
             tutor_response="Addition is combining numbers...",
             subject="math",
@@ -299,7 +299,7 @@ class TestMultiTurnConversations:
         # Science question
         session_manager.record_interaction(
             session_id=session_id,
-            interaction_type=InteractionType.EXPLAIN_CONCEPT,
+            interaction_type=InteractionType.CONCEPT_EXPLANATION,
             subject="science",
             student_query="What is photosynthesis?",
         )
@@ -426,7 +426,7 @@ class TestProgressTracking:
         )
         session_manager.record_interaction(
             session_id=session_id,
-            interaction_type=InteractionType.EXPLAIN_CONCEPT,
+            interaction_type=InteractionType.CONCEPT_EXPLANATION,
             subject="science",
         )
 

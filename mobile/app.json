@@ -1,8 +1,8 @@
 {
   "expo": {
-    "name": "EduLens Student",
+    "name": "EduLens Companion",
     "slug": "edulens-student",
-    "version": "1.0.0",
+    "version": "1.4.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "splash": {
@@ -11,20 +11,33 @@
     },
     "android": {
       "package": "ai.edulens.student",
+      "allowBackup": false,
       "permissions": [
-        "CAMERA",
-        "INTERNET"
+        "INTERNET",
+        "POST_NOTIFICATIONS"
       ],
-      "usesCleartextTraffic": true
+      "blockedPermissions": [
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.VIBRATE"
+      ],
+      "versionCode": 6
     },
     "plugins": [
+      "expo-status-bar",
       [
-        "expo-camera",
+        "expo-build-properties",
         {
-          "cameraPermission": "EduLens uses the camera to see your homework and help you learn."
+          "android": {
+            "minSdkVersion": 29
+          }
         }
       ],
-      "expo-status-bar"
-    ]
+      "./plugins/withMetaGlasses"
+    ],
+    "scheme": "edulens"
   }
 }

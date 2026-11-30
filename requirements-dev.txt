@@ -71,7 +71,6 @@ pip-audit>=2.6.1                # Audit Python packages for vulnerabilities
 
 coverage[toml]>=7.3.0           # Coverage measurement
 coverage-badge>=1.1.0           # Generate coverage badges
-pytest-cov>=4.1.0               # Pytest coverage plugin
 
 # ============================================================================
 # Documentation

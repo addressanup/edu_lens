@@ -10,18 +10,22 @@ Provides endpoints for:
 
 import asyncio
 import base64
+import io
 import logging
 import os
 import time
 import uuid
 from contextlib import asynccontextmanager
-from typing import Optional
+from copy import copy
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from urllib.parse import urlencode
+from typing import List, Optional
 
 from dotenv import load_dotenv
 
 load_dotenv()
 
-from typing import List
 
 from fastapi import (
     Depends,
@@ -29,12 +33,13 @@ from fastapi import (
     File,
     Form,
     HTTPException,
+    Request,
     UploadFile,
     WebSocket,
     WebSocketDisconnect,
 )
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
 # Database imports
@@ -47,14 +52,15 @@ from src.api.models import (
     ChildDB,
     ChildResponse,
     ChildUpdate,
-    SessionDB,
     create_async_db_engine,
-    init_db,
 )
-from src.api.session_broadcaster import ParentMessage, ParentWebSocketHandler, SessionBroadcaster
+from src.api.session_broadcaster import ParentWebSocketHandler, SessionBroadcaster
 
 # WebSocket handler import
-from src.api.websocket_handler import FrameMessage, GlassesWebSocketHandler, ObservationEvent
+from src.api.websocket_handler import FrameMessage, GlassesWebSocketHandler
+
+from src.ai.tutor_inference import TutorProviderError
+from src.ai.realtime_lesson import MODEL as GLASSES_MODEL
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -74,121 +80,13 @@ session_broadcasters: dict[str, SessionBroadcaster] = {}
 async_session_factory = None
 
 
-class SimpleTutor:
-    """Simple tutor using LLM service directly."""
-
-    def __init__(self, provider: str = "deepseek"):
-        from src.ai.llm_service import LLMService
-
-        self.llm = LLMService(provider=provider, safety_filter=True)
-        self.system_prompt = """You are EduLens, a friendly AI tutor for children ages 6-12.
-
-TEACHING APPROACH:
-- Use the Socratic method: Ask guiding questions instead of giving direct answers
-- Be encouraging about EFFORT, but NEVER congratulate wrong answers
-- When a student gives a WRONG answer, gently say "Not quite" or "Let's check that" and guide them to the correct answer
-- Use age-appropriate language and examples
-- Break complex concepts into simple steps
-
-ACCURACY RULES (CRITICAL - FOLLOW EXACTLY):
-When a student gives a numerical answer:
-1. First, calculate the CORRECT answer to the math problem
-2. Then, check if the student's number EXACTLY matches the correct answer
-3. If student's number != correct answer, respond with "Not quite" and help them
-4. ONLY say "correct" or "right" if student's number == correct answer
-
-Example: Problem is 5+3=?
-- Student says "2" → WRONG (2 ≠ 8) → Say "Not quite, let's try again"
-- Student says "8" → CORRECT (8 = 8) → Say "That's right!"
-
-NEVER congratulate unless the student's exact number matches the exact correct answer.
-NEVER make up facts not in the conversation.
-
-SAFETY RULES (CRITICAL):
-- Never provide harmful, inappropriate, or adult content
-- Do not discuss violence, drugs, or inappropriate topics
-- Redirect off-topic questions back to learning
-- Protect student privacy - never ask for personal information
-- If unsure about safety, err on the side of caution
-
-Keep responses concise (2-3 sentences for simple questions)."""
-
-    def generate_response(self, query: str, context: dict = None) -> dict:
-        """Generate a tutoring response."""
-        import asyncio
-
-        from src.ai.llm_service import LLMMessage
-
-        age = context.get("age", 8) if context else 8
-        subject = context.get("subject", "general") if context else "general"
-        history = context.get("history", []) if context else []
-        language = context.get("language", "en") if context else "en"
-
-        # Build system prompt with language instruction if not English
-        system_content = self.system_prompt
-        if language != "en":
-            lang_names = {
-                "es": "Spanish",
-                "fr": "French",
-                "de": "German",
-                "zh": "Chinese (Simplified)",
-                "hi": "Hindi",
-                "ne": "Nepali",
-            }
-            lang_name = lang_names.get(language, language)
-            system_content += f"""
-
-LANGUAGE INSTRUCTION (CRITICAL):
-You MUST respond ONLY in {lang_name}. The child speaks {lang_name} as their primary language.
-- Use simple, age-appropriate vocabulary in {lang_name}
-- Never switch to English unless the child speaks English first
-- Keep explanations clear and simple in {lang_name}"""
-
-        messages = [
-            LLMMessage(role="system", content=system_content),
-        ]
-
-        # Add conversation history (last 6 exchanges)
-        for turn in history[-6:]:
-            messages.append(LLMMessage(role="user", content=turn.get("query", "")))
-            messages.append(LLMMessage(role="assistant", content=turn.get("response", "")))
-
-        # Add current query
-        messages.append(
-            LLMMessage(role="user", content=f"[Student age: {age}, Subject: {subject}]\n\n{query}")
-        )
-
-        try:
-            # Handle both sync and async contexts
-            try:
-                loop = asyncio.get_running_loop()
-                # We're in an async context, need to run in executor
-                import concurrent.futures
-
-                with concurrent.futures.ThreadPoolExecutor() as pool:
-                    future = pool.submit(asyncio.run, self.llm.generate(messages))
-                    response = future.result(timeout=30)
-            except RuntimeError:
-                # No running loop, can use asyncio.run directly
-                response = asyncio.run(self.llm.generate(messages))
-
-            return {"response": response.content, "type": "explanation", "subject": subject}
-        except Exception as e:
-            logger.error(f"LLM error: {e}")
-            return {
-                "response": "That's a great question! Can you tell me more about what you're trying to learn?",
-                "type": "fallback",
-                "error": str(e),
-            }
-
-
 class TutorQuery(BaseModel):
     """Request model for tutoring queries."""
 
     query: str = Field(..., min_length=1, max_length=2000, description="The student's question")
     session_id: Optional[str] = Field(None, description="Session ID for conversation continuity")
-    student_age: Optional[int] = Field(8, ge=6, le=12, description="Student's age (6-12)")
-    student_grade: Optional[str] = Field("3", description="Student's grade level")
+    student_age: Optional[int] = Field(8, ge=6, le=18, description="Student's age in years")
+    student_grade: Optional[str] = Field(None, max_length=48, description="Student's grade level, if supplied")
     subject: Optional[str] = Field(
         None, description="Subject area (math, reading, science, social_studies)"
     )
@@ -204,20 +102,15 @@ class TutorResponse(BaseModel):
     subject_detected: Optional[str] = None
 
 
-class ImageQuery(BaseModel):
-    """Request model for image-based queries."""
-
-    session_id: Optional[str] = None
-    student_age: Optional[int] = 8
-    follow_up_question: Optional[str] = None
-
-
 class HealthResponse(BaseModel):
     """Health check response."""
 
     status: str
     version: str
     llm_provider: str
+    vision_available: bool
+    glasses_model: str
+    glasses_key_configured: bool
     uptime_seconds: float
 
 
@@ -232,12 +125,12 @@ async def lifespan(app: FastAPI):
 
     logger.info("Starting EduLens API server...")
 
+    engine = None
+    async_session_factory = None
     # Initialize database
     try:
         database_url = os.getenv("DATABASE_URL")
         if database_url:
-            # Convert to async URL
-            async_url = database_url.replace("postgresql://", "postgresql+asyncpg://", 1)
             engine = create_async_db_engine()
             async with engine.begin() as conn:
                 await conn.run_sync(Base.metadata.create_all)
@@ -246,45 +139,43 @@ async def lifespan(app: FastAPI):
             )
             logger.info("Database initialized successfully")
         else:
-            logger.warning("DATABASE_URL not set, using in-memory storage")
+            logger.warning("Database-backed profiles are unavailable without DATABASE_URL")
     except Exception as e:
-        logger.warning(f"Database init failed: {e}, using in-memory storage")
+        logger.warning(f"Database-backed profiles are unavailable: {e}")
         async_session_factory = None
 
-    # Initialize tutor engine
-    provider = os.getenv("LLM_PROVIDER", "deepseek")
+    from src.ai.llm_service import LLMProvider, LLMService
+    from src.ai.tutor_inference import TutorEngine
 
-    # Try full tutor engine first
     try:
-        from src.ai import create_tutor_engine
+        service = LLMService.from_env(os.getenv("LLM_PROVIDER", "deepseek"))
+        if service.config.provider != LLMProvider.OLLAMA and not service.config.api_key:
+            raise ValueError("No API key configured for the selected provider")
+        tutor_engine = TutorEngine(llm_service=service, offline_fallback=False)
+    except Exception as exc:
+        logger.warning("Tutor unavailable: %s", exc)
+        tutor_engine = None
 
-        tutor_engine = create_tutor_engine(llm_provider=provider)
-        logger.info(f"Tutor engine initialized with {provider}")
-    except Exception as e:
-        logger.warning(f"Full tutor init failed: {e}, using LLM-only mode")
-        # Fallback to simple LLM service wrapper
-        try:
-            from src.ai.llm_service import LLMService
-
-            tutor_engine = SimpleTutor(provider)
-            logger.info(f"Simple tutor initialized with {provider}")
-        except Exception as e2:
-            logger.error(f"LLM service init failed: {e2}")
-            tutor_engine = None
-
-    yield
-
-    # Cleanup
-    logger.info("Shutting down EduLens API server...")
-    sessions.clear()
+    app.state.tutor = tutor_engine
+    try:
+        yield
+    finally:
+        app.state.tutor = None
+        sessions.clear()
+        tutor_engine = None
+        async_session_factory = None
+        if engine is not None:
+            await engine.dispose()
 
 
 # Create FastAPI app
 app = FastAPI(
     title="EduLens API",
-    description="AI-powered tutoring backend for EduLens smart glasses",
+    description="Tutoring, learner profiles, and live homework sessions for EduLens.",
     version="1.0.0",
     lifespan=lifespan,
+    swagger_ui_oauth2_redirect_url=None,
+    swagger_ui_parameters={"docExpansion": "none"},
 )
 
 # CORS middleware
@@ -297,9 +188,13 @@ app.add_middleware(
 )
 
 # Live tutoring WebSocket router (student app camera streaming)
+from src.api.glasses import router as glasses_router
+from src.api.learning_records import router as learning_records_router
 from src.api.live_ws import router as live_ws_router  # noqa: E402
 
 app.include_router(live_ws_router)
+app.include_router(glasses_router)
+app.include_router(learning_records_router)
 
 
 def get_or_create_session(session_id: Optional[str]) -> str:
@@ -309,46 +204,70 @@ def get_or_create_session(session_id: Optional[str]) -> str:
 
     # Use provided session_id or generate new one
     new_id = session_id if session_id else str(uuid.uuid4())
-    sessions[new_id] = {"created_at": time.time(), "history": [], "context": {}}
+    sessions[new_id] = {
+        "created_at": time.time(),
+        "history": [],
+        "context": {},
+        "lock": asyncio.Lock(),
+    }
     return new_id
 
 
-@app.get("/health", response_model=HealthResponse)
+async def generate_session_reply(session_id: str, query: str, context: dict):
+    session = sessions[session_id]
+    async with session["lock"]:
+        if "tutor" not in session:
+            # Share the model and curriculum. Each session owns its conversation state.
+            session["tutor"] = copy(tutor_engine)
+            session["tutor"].reset_conversation()
+        result = await asyncio.to_thread(session["tutor"].generate_response, query, context)
+        session["history"].append(
+            {"query": query, "response": result["response"], "timestamp": time.time()}
+        )
+        return result
+
+
+@app.get("/health", response_model=HealthResponse, tags=["Service"])
 async def health_check():
     """Health check endpoint."""
+    glasses_key = bool(os.getenv("OPENAI_API_KEY"))
     return HealthResponse(
-        status="healthy" if tutor_engine else "degraded",
+        status="healthy" if tutor_engine or glasses_key else "degraded",
         version="1.0.0",
         llm_provider=os.getenv("LLM_PROVIDER", "deepseek"),
+        vision_available=bool(tutor_engine and tutor_engine.llm_service.supports_vision),
+        glasses_model=GLASSES_MODEL,
+        glasses_key_configured=glasses_key,
         uptime_seconds=time.time() - start_time,
     )
 
 
-@app.get("/")
-async def root():
-    """Root endpoint."""
-    return {
-        "service": "EduLens API",
-        "version": "1.0.0",
-        "docs": "/docs",
-        "health": "/health",
-        "demo": "/demo",
-    }
+@app.get("/", tags=["Service"])
+async def root(request: Request):
+    """Open the tutor in a browser and return the service index for API clients."""
+    if "text/html" in request.headers.get("accept", ""):
+        return RedirectResponse("/demo", headers={"Vary": "Accept"})
+    return JSONResponse(
+        {
+            "service": "EduLens API",
+            "version": "1.0.0",
+            "docs": "/docs",
+            "health": "/health",
+            "demo": "/demo",
+        },
+        headers={"Vary": "Accept"},
+    )
 
 
-@app.get("/demo")
+@app.get("/demo", tags=["Service"])
 async def serve_demo():
     """Serve the web demo interface."""
-    import os
-
-    # Check multiple possible locations
-    for path in ["web/index.html", "/app/web/index.html", "../../web/index.html"]:
-        if os.path.exists(path):
-            return FileResponse(path, media_type="text/html")
-    raise HTTPException(status_code=404, detail="Demo page not found")
+    return FileResponse(
+        Path(__file__).resolve().parents[2] / "web" / "index.html", media_type="text/html"
+    )
 
 
-@app.post("/api/v1/tutor/query", response_model=TutorResponse)
+@app.post("/api/v1/tutor/query", response_model=TutorResponse, tags=["Tutoring"])
 async def tutor_query(request: TutorQuery):
     """
     Process a tutoring query.
@@ -362,7 +281,7 @@ async def tutor_query(request: TutorQuery):
 
     # Build context
     context = {
-        "age": request.student_age,
+        "age": request.student_age or 8,
         "grade": request.student_grade,
         "subject": request.subject or "general",
     }
@@ -372,37 +291,28 @@ async def tutor_query(request: TutorQuery):
         session_ctx = sessions[session_id].get("context", {})
         if "problem_statement" in session_ctx:
             context["problem_statement"] = session_ctx["problem_statement"]
-        # Include conversation history for context
-        context["history"] = sessions[session_id].get("history", [])
 
     try:
-        # Generate response
-        result = tutor_engine.generate_response(request.query, context)
-
-        # Store in session history
-        if session_id in sessions:
-            sessions[session_id]["history"].append(
-                {"query": request.query, "response": result["response"], "timestamp": time.time()}
-            )
+        result = await generate_session_reply(session_id, request.query, context)
 
         return TutorResponse(
             response=result["response"],
-            response_type=result.get("type", "explanation"),
+            response_type=result["response_type"],
             session_id=session_id,
             hints_remaining=result.get("hints_remaining"),
-            subject_detected=result.get("subject"),
+            subject_detected=context["subject"],
         )
 
-    except Exception as e:
-        logger.error(f"Tutor query failed: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+    except TutorProviderError as exc:
+        raise HTTPException(503, "The tutor could not provide a reply. Please try again.") from exc
 
 
-@app.post("/api/v1/tutor/image")
+@app.post("/api/v1/tutor/image", tags=["Tutoring"])
 async def tutor_image(
     image: UploadFile = File(..., description="Homework image to analyze"),
     session_id: Optional[str] = Form(None),
-    student_age: int = Form(8),
+    student_age: int = Form(8, ge=6, le=18),
+    student_grade: Optional[str] = Form(None, max_length=48),
     question: Optional[str] = Form(None),
 ):
     """
@@ -413,49 +323,47 @@ async def tutor_image(
     if not tutor_engine:
         raise HTTPException(status_code=503, detail="Tutor engine not available")
 
-    session_id = get_or_create_session(session_id)
-
     try:
         # Read image
         contents = await image.read()
 
-        # Try OCR
-        extracted_text = ""
-        try:
-            import cv2
-            import numpy as np
-
-            from src.vision.ocr_engine import OCREngine
-
-            # Decode image
-            nparr = np.frombuffer(contents, np.uint8)
-            img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
-
-            # Extract text
-            ocr = OCREngine()
-            result = ocr.extract_text(img)
-            extracted_text = result.get("text", "")
-
-        except ImportError:
-            # Fallback to pytesseract
+        def read_text():
             try:
-                import io
-
+                import cv2
+                import numpy as np
+                from src.vision.ocr_engine import OCREngine
+            except ImportError:
                 import pytesseract
-                from PIL import Image
+                from PIL import Image, UnidentifiedImageError
 
-                pil_image = Image.open(io.BytesIO(contents))
-                extracted_text = pytesseract.image_to_string(pil_image)
-            except Exception as e:
-                logger.warning(f"OCR fallback failed: {e}")
+                try:
+                    with Image.open(io.BytesIO(contents)) as uploaded:
+                        return pytesseract.image_to_string(uploaded)
+                except UnidentifiedImageError as exc:
+                    raise HTTPException(422, "Upload a readable image") from exc
+                except pytesseract.TesseractNotFoundError as exc:
+                    raise HTTPException(503, "OCR is unavailable on this server") from exc
+
+            img = (
+                cv2.imdecode(np.frombuffer(contents, np.uint8), cv2.IMREAD_COLOR)
+                if contents
+                else None
+            )
+            if img is None:
+                raise HTTPException(422, "Upload a readable image")
+            return OCREngine().extract_structured_content(img).full_text
+
+        extracted_text = await asyncio.to_thread(read_text)
 
         # Store extracted text in session
-        if session_id in sessions:
-            sessions[session_id]["context"]["problem_statement"] = extracted_text[:1000]
+        session_id = get_or_create_session(session_id)
+        sessions[session_id]["context"]["problem_statement"] = extracted_text[:1000]
 
         # Build context
         context = {
             "age": student_age,
+            "grade": student_grade,
+            "subject": "general",
             "problem_statement": (
                 extracted_text[:1000] if extracted_text else "Image uploaded but text not detected"
             ),
@@ -467,21 +375,22 @@ async def tutor_image(
             if question
             else f"I see this problem: {extracted_text[:500]}. Can you help me understand it?"
         )
-        result = tutor_engine.generate_response(query, context)
+        result = await generate_session_reply(session_id, query, context)
 
         return {
             "session_id": session_id,
             "extracted_text": extracted_text[:500] if extracted_text else None,
             "response": result["response"],
-            "response_type": result.get("type", "explanation"),
+            "response_type": result["response_type"],
         }
 
-    except Exception as e:
-        logger.error(f"Image processing failed: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+    except TutorProviderError as exc:
+        raise HTTPException(503, "The tutor could not provide a reply. Please try again.") from exc
+    except ImportError as exc:
+        raise HTTPException(503, "OCR is unavailable on this server") from exc
 
 
-@app.post("/api/v1/tutor/vision")
+@app.post("/api/v1/tutor/vision", tags=["Tutoring"])
 async def tutor_vision(
     image: UploadFile = File(..., description="Homework photo for the vision model"),
     question: Optional[str] = Form(None),
@@ -490,8 +399,7 @@ async def tutor_vision(
     child_age: int = Form(8),
 ):
     """
-    Vision-native tutoring: send the homework photo straight to the DeepSeek
-    vision model (no local OCR). The model sees the page and answers with a
+    Send the homework photo to the configured vision model. The model sees the page and answers with a
     Socratic, age-appropriate hint.
 
     This is the one-shot counterpart of the /ws/live streaming protocol.
@@ -499,15 +407,13 @@ async def tutor_vision(
     if not tutor_engine:
         raise HTTPException(status_code=503, detail="Tutor engine not available")
 
-    session_id = get_or_create_session(session_id)
-
     try:
         contents = await image.read()
         image_b64 = base64.b64encode(contents).decode("utf-8")
 
         from src.api.live_tutor import TUTOR_SYSTEM_PROMPT
 
-        llm = tutor_engine.llm  # Shared LLMService instance
+        llm = tutor_engine.llm_service
         prompt = (
             f"The child ({child_name}, age {child_age}) "
             + (f'asks: "{question}"' if question else "needs help with what is shown.")
@@ -526,7 +432,7 @@ async def tutor_vision(
         )
 
         return {
-            "session_id": session_id,
+            "session_id": get_or_create_session(session_id),
             "response": response.content.strip(),
             "model": response.model,
             "usage": response.usage,
@@ -535,11 +441,11 @@ async def tutor_vision(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Vision tutoring failed: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.warning("Vision tutoring failed: %s", e)
+        raise HTTPException(503, "Vision tutoring is unavailable with the current provider") from e
 
 
-@app.get("/api/v1/session/{session_id}")
+@app.get("/api/v1/session/{session_id}", tags=["Tutoring"])
 async def get_session(session_id: str):
     """Get session history."""
     if session_id not in sessions:
@@ -554,7 +460,7 @@ async def get_session(session_id: str):
     }
 
 
-@app.delete("/api/v1/session/{session_id}")
+@app.delete("/api/v1/session/{session_id}", tags=["Tutoring"])
 async def delete_session(session_id: str):
     """Delete a session (COPPA compliance - data deletion)."""
     if session_id in sessions:
@@ -563,7 +469,7 @@ async def delete_session(session_id: str):
     raise HTTPException(status_code=404, detail="Session not found")
 
 
-@app.get("/api/v1/subjects")
+@app.get("/api/v1/subjects", tags=["Tutoring"])
 async def list_subjects():
     """List available tutoring subjects."""
     return {
@@ -594,20 +500,14 @@ async def get_db():
 # ============================================
 
 
-@app.post("/api/v1/children", response_model=ChildResponse)
+@app.post("/api/v1/children", response_model=ChildResponse, tags=["Profiles"])
 async def create_child(child: ChildCreate, db: AsyncSession = Depends(get_db)):
     """
     Create a new child profile.
 
     Parent app uses this to set up a child with age, grade, and language.
     """
-    db_child = ChildDB(
-        name=child.name,
-        age=child.age,
-        grade=child.grade,
-        language=child.language,
-        parent_id=child.parent_id,
-    )
+    db_child = ChildDB(**child.model_dump())
     db.add(db_child)
     await db.commit()
     await db.refresh(db_child)
@@ -616,7 +516,7 @@ async def create_child(child: ChildCreate, db: AsyncSession = Depends(get_db)):
     return ChildResponse.model_validate(db_child)
 
 
-@app.get("/api/v1/children", response_model=List[ChildResponse])
+@app.get("/api/v1/children", response_model=List[ChildResponse], tags=["Profiles"])
 async def list_children(parent_id: Optional[str] = None, db: AsyncSession = Depends(get_db)):
     """
     List all children profiles.
@@ -633,7 +533,7 @@ async def list_children(parent_id: Optional[str] = None, db: AsyncSession = Depe
     return [ChildResponse.model_validate(c) for c in children]
 
 
-@app.get("/api/v1/children/{child_id}", response_model=ChildResponse)
+@app.get("/api/v1/children/{child_id}", response_model=ChildResponse, tags=["Profiles"])
 async def get_child(child_id: str, db: AsyncSession = Depends(get_db)):
     """Get a specific child profile by ID."""
     result = await db.execute(select(ChildDB).where(ChildDB.id == child_id))
@@ -645,7 +545,7 @@ async def get_child(child_id: str, db: AsyncSession = Depends(get_db)):
     return ChildResponse.model_validate(child)
 
 
-@app.put("/api/v1/children/{child_id}", response_model=ChildResponse)
+@app.put("/api/v1/children/{child_id}", response_model=ChildResponse, tags=["Profiles"])
 async def update_child(child_id: str, updates: ChildUpdate, db: AsyncSession = Depends(get_db)):
     """Update a child profile."""
     result = await db.execute(select(ChildDB).where(ChildDB.id == child_id))
@@ -656,6 +556,8 @@ async def update_child(child_id: str, updates: ChildUpdate, db: AsyncSession = D
 
     # Apply updates
     update_data = updates.model_dump(exclude_unset=True)
+    if any(value is None for value in update_data.values()):
+        raise HTTPException(422, "Profile fields cannot be null")
     for field, value in update_data.items():
         setattr(child, field, value)
 
@@ -666,7 +568,7 @@ async def update_child(child_id: str, updates: ChildUpdate, db: AsyncSession = D
     return ChildResponse.model_validate(child)
 
 
-@app.delete("/api/v1/children/{child_id}")
+@app.delete("/api/v1/children/{child_id}", tags=["Profiles"])
 async def delete_child(child_id: str, db: AsyncSession = Depends(get_db)):
     """
     Delete a child profile (COPPA compliance - right to deletion).
@@ -717,7 +619,7 @@ class TranscriptionResponse(BaseModel):
     language: str
 
 
-@app.post("/api/v1/voice/transcribe", response_model=TranscriptionResponse)
+@app.post("/api/v1/voice/transcribe", response_model=TranscriptionResponse, tags=["Voice"])
 async def transcribe_audio(
     audio: UploadFile = File(..., description="Audio file (WAV, MP3, M4A)"),
     language: str = Form("en"),
@@ -729,60 +631,22 @@ async def transcribe_audio(
     Uses Whisper ASR for high-quality child speech recognition.
     """
     try:
-        # Read audio file
-        contents = await audio.read()
+        from src.audio.speech_recognizer import SpeechConfig, SpeechRecognizer
+    except ImportError as exc:
+        raise HTTPException(503, "Speech recognition is unavailable on this server") from exc
 
-        # Try to use the speech recognizer
-        transcript = ""
-        confidence = 0.0
-
-        try:
-            from src.audio.speech_recognizer import SpeechRecognizer
-
-            recognizer = SpeechRecognizer()
-            result = recognizer.transcribe(contents, language=language)
-            transcript = result.get("text", "")
-            confidence = result.get("confidence", 0.9)
-
-        except ImportError:
-            # Fallback to simple whisper
-            try:
-                import os
-                import tempfile
-
-                import whisper
-
-                # Save to temp file
-                suffix = "." + (audio.filename.split(".")[-1] if audio.filename else "wav")
-                with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as f:
-                    f.write(contents)
-                    temp_path = f.name
-
-                # Transcribe with whisper
-                model = whisper.load_model("base")
-                result = model.transcribe(
-                    temp_path, language=language if language != "auto" else None
-                )
-                transcript = result.get("text", "").strip()
-                confidence = 0.85
-
-                # Cleanup
-                os.unlink(temp_path)
-
-            except Exception as e:
-                logger.error(f"Whisper transcription failed: {e}")
-                raise HTTPException(status_code=500, detail=f"Transcription failed: {e}")
-
-        return TranscriptionResponse(
-            transcript=transcript, confidence=confidence, language=language
-        )
-
-    except Exception as e:
-        logger.error(f"Audio transcription failed: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+    recognizer = SpeechRecognizer(SpeechConfig(language=None if language == "auto" else language))
+    with NamedTemporaryFile() as recording:
+        while chunk := await audio.read(1024 * 1024):
+            recording.write(chunk)
+        recording.flush()
+        result = await recognizer.transcribe(recording.name)
+    return TranscriptionResponse(
+        transcript=result.text, confidence=result.confidence, language=result.language
+    )
 
 
-@app.post("/api/v1/voice/query", response_model=VoiceQueryResponse)
+@app.post("/api/v1/voice/query", response_model=VoiceQueryResponse, tags=["Voice"])
 async def voice_query(request: VoiceQueryRequest):
     """
     Process a voice-based tutoring query.
@@ -797,7 +661,8 @@ async def voice_query(request: VoiceQueryRequest):
 
     # Get child info if provided (including language preference)
     age = 8
-    language = "en"  # Default to English
+    grade = None
+    language = request.language or "en"
     if request.child_id and async_session_factory:
         try:
             async with async_session_factory() as db:
@@ -805,6 +670,7 @@ async def voice_query(request: VoiceQueryRequest):
                 child = result.scalar_one_or_none()
                 if child:
                     age = child.age
+                    grade = child.grade
                     language = child.language or "en"  # Use child's preferred language
         except Exception as e:
             logger.warning(f"Failed to get child info: {e}")
@@ -813,43 +679,30 @@ async def voice_query(request: VoiceQueryRequest):
     context = {
         "age": age,
         "subject": "general",
+        "grade": grade,
         "language": language,  # Include language for multi-lingual support
-        "history": sessions.get(session_id, {}).get("history", []),
     }
 
     try:
         # Generate response
-        result = tutor_engine.generate_response(request.transcript, context)
-
-        # Store in session history
-        if session_id in sessions:
-            sessions[session_id]["history"].append(
-                {
-                    "query": request.transcript,
-                    "response": result["response"],
-                    "timestamp": time.time(),
-                }
-            )
-
-        # Generate audio URL (for TTS with language)
-        from urllib.parse import quote
-
-        encoded_text = quote(result["response"][:200])
-        audio_url = f"/api/v1/voice/synthesize?text={encoded_text}&language={language}&session_id={session_id}"
+        result = await generate_session_reply(session_id, request.transcript, context)
+        params = urlencode(
+            {"text": result["response"], "language": language, "session_id": session_id}
+        )
+        audio_url = f"/api/v1/voice/synthesize?{params}"
 
         return VoiceQueryResponse(
             response=result["response"],
-            response_type=result.get("type", "explanation"),
+            response_type=result["response_type"],
             session_id=session_id,
             audio_url=audio_url,
         )
 
-    except Exception as e:
-        logger.error(f"Voice query failed: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+    except TutorProviderError as exc:
+        raise HTTPException(503, "The tutor could not provide a reply. Please try again.") from exc
 
 
-@app.get("/api/v1/voice/synthesize")
+@app.get("/api/v1/voice/synthesize", tags=["Voice"])
 async def synthesize_speech(
     text: str,
     voice: str = "child_friendly",
@@ -860,22 +713,9 @@ async def synthesize_speech(
     """
     Synthesize text to speech audio in the specified language.
 
-    Returns audio file (WAV) for playback on smart glasses speakers.
+    Returns MP3 or WAV audio for playback on smart glasses speakers.
     Supports 7 languages: en, es, fr, de, zh, hi, ne
     """
-    import io
-
-    # Child-friendly voices by language (from tts_engine.py)
-    VOICE_MAP = {
-        "en": "en-US-AnaNeural",
-        "es": "es-MX-DaliaNeural",
-        "fr": "fr-FR-EloiseNeural",
-        "de": "de-DE-GiselaNeural",
-        "zh": "zh-CN-XiaoxiaoNeural",
-        "hi": "hi-IN-SwaraNeural",
-        "ne": "ne-NP-HemkalaNeural",
-    }
-
     # Get language from child profile if child_id provided
     if child_id and async_session_factory:
         try:
@@ -887,87 +727,28 @@ async def synthesize_speech(
         except Exception as e:
             logger.warning(f"Failed to get child language: {e}")
 
-    # Select voice based on language
-    voice_id = VOICE_MAP.get(language, VOICE_MAP["en"])
-
     try:
-        audio_data = None
+        from src.audio.tts_engine import TTSBackend, TTSConfig, TTSEngine
 
-        # Try to use TTS engine with language support
         try:
-            from src.audio.tts_engine import TTSBackend, TTSConfig, TTSEngine
-
-            config = TTSConfig(
-                backend=TTSBackend.EDGE_TTS,
-                language=language,
-                voice_id=voice_id,
-                speaking_rate=0.9,  # Slightly slower for children
+            tts = TTSEngine(
+                TTSConfig(backend=TTSBackend.EDGE_TTS, language=language, speaking_rate=0.9)
             )
-            tts = TTSEngine(config=config)
             result = await tts.synthesize(text)
-            audio_data = result.audio_data
+        except (ImportError, RuntimeError):
+            tts = TTSEngine(
+                TTSConfig(backend=TTSBackend.PYTTSX3, language=language, speaking_rate=0.9)
+            )
+            result = await tts.synthesize(text)
+    except Exception as exc:
+        logger.warning("Speech synthesis unavailable: %s", exc)
+        raise HTTPException(503, "Speech synthesis is unavailable on this server") from exc
 
-        except ImportError:
-            # Fallback to pyttsx3 or edge-tts
-            try:
-                import tempfile
-
-                import pyttsx3
-
-                engine = pyttsx3.init()
-                engine.setProperty("rate", 150)  # Slower for children
-
-                with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:
-                    temp_path = f.name
-
-                engine.save_to_file(text, temp_path)
-                engine.runAndWait()
-
-                with open(temp_path, "rb") as f:
-                    audio_data = f.read()
-
-                import os
-
-                os.unlink(temp_path)
-
-            except Exception as e:
-                logger.warning(f"pyttsx3 TTS failed: {e}")
-
-                # Last resort: edge-tts with language-specific voice
-                try:
-                    import asyncio
-
-                    import edge_tts
-
-                    communicate = edge_tts.Communicate(text, voice_id)  # Language-specific voice
-                    audio_buffer = io.BytesIO()
-
-                    async for chunk in communicate.stream():
-                        if chunk["type"] == "audio":
-                            audio_buffer.write(chunk["data"])
-
-                    audio_data = audio_buffer.getvalue()
-
-                except Exception as e2:
-                    logger.error(f"All TTS methods failed: {e2}")
-                    raise HTTPException(status_code=500, detail="Text-to-speech not available")
-
-        if not audio_data:
-            raise HTTPException(status_code=500, detail="Failed to generate audio")
-
-        return StreamingResponse(
-            io.BytesIO(audio_data),
-            media_type="audio/wav",
-            headers={
-                "Content-Disposition": f"attachment; filename=response_{session_id or 'audio'}.wav"
-            },
-        )
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Speech synthesis failed: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+    return Response(
+        result.audio_data,
+        media_type="audio/mpeg" if result.format == "mp3" else "audio/wav",
+        headers={"Content-Disposition": f'attachment; filename="response.{result.format}"'},
+    )
 
 
 # ============================================
@@ -1031,7 +812,7 @@ async def observation_websocket(
         await handler.disconnect()
 
 
-@app.get("/api/v1/observation/sessions")
+@app.get("/api/v1/observation/sessions", tags=["Monitoring"])
 async def list_observation_sessions():
     """List active observation sessions."""
     return {
@@ -1043,7 +824,7 @@ async def list_observation_sessions():
     }
 
 
-@app.get("/api/v1/observation/sessions/{session_id}")
+@app.get("/api/v1/observation/sessions/{session_id}", tags=["Monitoring"])
 async def get_observation_session(session_id: str):
     """Get details of a specific observation session."""
     if session_id not in observation_handlers:
@@ -1053,7 +834,7 @@ async def get_observation_session(session_id: str):
     return handler.get_stats()
 
 
-@app.post("/api/v1/observation/sessions/{session_id}/stop")
+@app.post("/api/v1/observation/sessions/{session_id}/stop", tags=["Monitoring"])
 async def stop_observation_session(session_id: str):
     """Stop an active observation session."""
     if session_id not in observation_handlers:
@@ -1070,56 +851,25 @@ async def stop_observation_session(session_id: str):
 # ============================================
 
 
-async def verify_parent_access(parent_id: str, session_id: str) -> bool:
-    """
-    Verify parent owns the child in this session.
-
-    Args:
-        parent_id: Parent user ID (from JWT token)
-        session_id: Observation session ID
-
-    Returns:
-        True if parent is authorized to view this session
-    """
-    # Check if session exists
-    broadcaster = session_broadcasters.get(session_id)
-    if not broadcaster:
-        # Also check observation_handlers for sessions not yet using broadcaster
-        handler = observation_handlers.get(session_id)
-        if not handler:
-            return False
-        child_id = handler.child_id
-    else:
-        child_id = broadcaster.child_id
-
-    if not child_id:
-        # Allow access for testing/dev mode when no child is associated
-        # In production, this should return False
-        logger.warning(
-            f"Session {session_id} has no child_id - allowing parent access for dev mode"
-        )
-        return True
-
-    # Get child from database and verify parent ownership
-    if async_session_factory is None:
-        # Fallback for when DB not available - allow access
-        logger.warning("Database not available for parent verification")
-        return True
+async def get_monitored_child(parent_id: Optional[str], session_id: str) -> Optional[ChildDB]:
+    """Look up the permitted child and their settings together."""
+    session = session_broadcasters.get(session_id) or observation_handlers.get(session_id)
+    if not parent_id or session is None or not session.child_id or async_session_factory is None:
+        return None
 
     try:
         async with async_session_factory() as db:
-            result = await db.execute(select(ChildDB).where(ChildDB.id == child_id))
-            child = result.scalar_one_or_none()
-
-            if not child:
-                return False
-
-            # Check if parent_id matches
-            return child.parent_id == parent_id
-
-    except Exception as e:
-        logger.error(f"Error verifying parent access: {e}")
-        return False
+            result = await db.execute(
+                select(ChildDB).where(
+                    ChildDB.id == session.child_id,
+                    ChildDB.parent_id == parent_id,
+                    ChildDB.allow_remote_monitoring.is_(True),
+                )
+            )
+            return result.scalar_one_or_none()
+    except Exception as exc:
+        logger.warning("Could not check access to the monitored child: %s", exc)
+        return None
 
 
 async def get_or_create_broadcaster(
@@ -1154,7 +904,7 @@ async def parent_stream_websocket(
     Args:
         websocket: WebSocket connection
         session_id: Observation session ID
-        token: JWT auth token (query param or header)
+        token: Parent identifier supplied by the prototype
         notify_child: Whether to notify child when parent connects
 
     Protocol:
@@ -1166,59 +916,15 @@ async def parent_stream_websocket(
     - Outgoing events: JSON {"type": "...", "payload": {...}}
     - Incoming messages: JSON {"type": "text_message|voice_message|encouragement", "content": "..."}
     """
-    # TODO: In production, verify JWT token
-    # For now, extract parent_id from token or use placeholder
-    parent_id = token or "anonymous_parent"
-
-    # Verify parent has access to this session
-    if not await verify_parent_access(parent_id, session_id):
+    # The prototype supplies a parent ID. The backend has no account authentication yet.
+    parent_id = token
+    child = await get_monitored_child(parent_id, session_id)
+    if child is None:
         await websocket.close(code=4003, reason="Unauthorized: Cannot access this session")
         return
 
-    # Check if session exists
-    if session_id not in observation_handlers and session_id not in session_broadcasters:
-        await websocket.close(code=4004, reason="Session not found")
-        return
-
-    # Get child info for broadcaster
-    child_id = None
-    child_language = "en"
-    child_allow_monitoring = True
-    child_notify_on_connect = True
-
-    if session_id in observation_handlers:
-        child_id = observation_handlers[session_id].child_id
-
-    if child_id and async_session_factory:
-        try:
-            async with async_session_factory() as db:
-                result = await db.execute(select(ChildDB).where(ChildDB.id == child_id))
-                child = result.scalar_one_or_none()
-                if child:
-                    child_language = child.language or "en"
-                    child_allow_monitoring = (
-                        child.allow_remote_monitoring
-                        if hasattr(child, "allow_remote_monitoring")
-                        else True
-                    )
-                    child_notify_on_connect = (
-                        child.notify_child_on_connect
-                        if hasattr(child, "notify_child_on_connect")
-                        else True
-                    )
-        except Exception as e:
-            logger.warning(f"Could not fetch child settings: {e}")
-
-    # Check if remote monitoring is allowed for this child
-    if not child_allow_monitoring:
-        await websocket.close(code=4005, reason="Remote monitoring disabled for this child")
-        return
-
-    # Override notify_child based on child's settings (must be enabled by child AND parent)
-    effective_notify_child = notify_child and child_notify_on_connect
-
-    # Get or create broadcaster
-    broadcaster = await get_or_create_broadcaster(session_id, child_id or "unknown", child_language)
+    effective_notify_child = notify_child and child.notify_child_on_connect
+    broadcaster = await get_or_create_broadcaster(session_id, child.id, child.language or "en")
 
     # Create parent handler
     parent_handler = ParentWebSocketHandler(
@@ -1257,57 +963,46 @@ async def parent_stream_websocket(
                 del session_broadcasters[session_id]
 
 
-@app.get("/api/v1/parent/sessions")
+@app.get("/api/v1/parent/sessions", tags=["Monitoring"])
 async def list_parent_sessions(parent_id: Optional[str] = None):
     """
     List observation sessions available for parent monitoring.
 
     Args:
-        parent_id: Filter by parent ID (from auth)
+        parent_id: Parent identifier supplied by the prototype
     """
     available_sessions = []
 
-    for session_id, handler in observation_handlers.items():
+    for session_id, handler in list(observation_handlers.items()):
         child_id = handler.child_id
 
         # Check if parent has access
-        if parent_id and child_id:
-            has_access = await verify_parent_access(parent_id, session_id)
-            if not has_access:
-                continue
+        if await get_monitored_child(parent_id, session_id) is None:
+            continue
 
+        broadcaster = session_broadcasters.get(session_id)
         session_info = {
             "session_id": session_id,
             "child_id": child_id,
             "state": handler.state.value,
             "frame_count": handler.frame_count,
             "connected_at": handler.connected_at,
-            "parent_count": (
-                len(
-                    session_broadcasters.get(
-                        session_id, SessionBroadcaster(session_id, "")
-                    ).parent_handlers
-                )
-                if session_id in session_broadcasters
-                else 0
-            ),
+            "parent_count": len(broadcaster.parent_handlers) if broadcaster else 0,
         }
         available_sessions.append(session_info)
 
     return {"sessions": available_sessions, "total": len(available_sessions)}
 
 
-@app.get("/api/v1/parent/sessions/{session_id}")
+@app.get("/api/v1/parent/sessions/{session_id}", tags=["Monitoring"])
 async def get_parent_session_details(session_id: str, parent_id: Optional[str] = None):
     """Get details of a specific session for parent monitoring."""
     if session_id not in observation_handlers:
         raise HTTPException(status_code=404, detail="Session not found")
 
     # Verify access
-    if parent_id:
-        has_access = await verify_parent_access(parent_id, session_id)
-        if not has_access:
-            raise HTTPException(status_code=403, detail="Not authorized to view this session")
+    if await get_monitored_child(parent_id, session_id) is None:
+        raise HTTPException(status_code=403, detail="Not authorized to view this session")
 
     handler = observation_handlers[session_id]
     broadcaster = session_broadcasters.get(session_id)

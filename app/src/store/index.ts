@@ -117,69 +117,6 @@ export const resetAllStores = async (): Promise<void> => {
 };
 
 /**
- * Sync data with backend
- * Call this periodically to ensure data is up to date
- */
-export const syncStoreData = async (): Promise<void> => {
-  try {
-    console.log('Syncing store data...');
-
-    const { useAuthStore } = await import('./slices/authSlice');
-    const { useChildStore } = await import('./slices/childSlice');
-    const { useDeviceStore } = await import('./slices/deviceSlice');
-
-    // Only sync if authenticated
-    if (!useAuthStore.getState().isAuthenticated) {
-      return;
-    }
-
-    // Refresh user data
-    const { apiService } = await import('../services/api');
-    const userResponse = await apiService.get('/auth/me');
-
-    if (userResponse.success && userResponse.data) {
-      useAuthStore.getState().setUser(userResponse.data.user);
-    }
-
-    // Refresh children data
-    const childrenResponse = await apiService.get('/children');
-
-    if (childrenResponse.success && childrenResponse.data) {
-      const children = childrenResponse.data.children;
-
-      children.forEach((child: any) => {
-        const existingChild = useChildStore
-          .getState()
-          .children.find((c) => c.id === child.id);
-
-        if (existingChild) {
-          useChildStore.getState().updateChild(child.id, child);
-        } else {
-          useChildStore.setState((state) => ({
-            children: [...state.children, child],
-          }));
-        }
-      });
-    }
-
-    // Refresh device data
-    const devicesResponse = await apiService.get('/devices');
-
-    if (devicesResponse.success && devicesResponse.data) {
-      const devices = devicesResponse.data.devices;
-
-      devices.forEach((device: any) => {
-        useDeviceStore.getState().addDevice(device);
-      });
-    }
-
-    console.log('Store data synced successfully');
-  } catch (error) {
-    console.error('Failed to sync store data:', error);
-  }
-};
-
-/**
  * Get global loading state
  * Returns true if any store is currently loading
  */

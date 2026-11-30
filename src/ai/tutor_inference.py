@@ -9,15 +9,13 @@ Author: EduLens AI Team
 Version: 1.0.0
 """
 
-import json
 import logging
-import re
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 from .curriculum_manager import CurriculumManager, create_curriculum_manager
-from .llm_service import LLMConfig, LLMMessage, LLMProvider, LLMService
+from .llm_service import LLMMessage, LLMService
 from .prompt_templates import HintLevel, PromptTemplateManager
 from .response_validator import ResponseValidator
 
@@ -58,6 +56,10 @@ DEFAULT_PROVIDER_MODELS = {
 }
 
 
+class TutorProviderError(RuntimeError):
+    """The configured provider could not answer."""
+
+
 class TutorEngine:
     """
     Main tutoring inference engine for generating educational responses.
@@ -73,6 +75,8 @@ class TutorEngine:
         curriculum_manager: Optional[CurriculumManager] = None,
         llm_provider: Optional[str] = None,
         llm_api_key: Optional[str] = None,
+        llm_service: Optional[LLMService] = None,
+        offline_fallback: bool = True,
     ):
         """
         Initialize the TutorEngine.
@@ -109,10 +113,11 @@ class TutorEngine:
                 or DEFAULT_PROVIDER_MODELS.get(llm_provider, DEFAULT_MODEL_FALLBACK)
             )
 
-        self.model_name = model_name
+        self.model_name = llm_service.config.model if llm_service else model_name
+        self.offline_fallback = offline_fallback
 
         # Initialize LLM service
-        self.llm_service = LLMService(
+        self.llm_service = llm_service or LLMService(
             provider=llm_provider,
             model=model_name,
             api_key=llm_api_key,
@@ -126,7 +131,7 @@ class TutorEngine:
         self.hint_level = HintLevel.SUBTLE
         self.current_difficulty = DifficultyLevel.MODERATE
 
-        logger.info(f"TutorEngine initialized with {llm_provider}/{model_name}")
+        logger.info("TutorEngine initialized with %s/%s", self.llm_service.config.provider.value, self.model_name)
 
     def _get_default_config_path(self) -> str:
         """Get default path to generation config."""
@@ -181,7 +186,7 @@ class TutorEngine:
         Args:
             student_query: The student's question or statement
             context: Context dictionary containing:
-                - age: Student age (6-12)
+                - age: Student age in years
                 - grade: Grade level (K-6)
                 - subject: Subject area
                 - concept_id: Current concept being taught (optional)
@@ -216,7 +221,6 @@ class TutorEngine:
             concept_data=concept_data,
         )
 
-        # Generate response using LLM (placeholder for actual model inference)
         generated_text = self._generate_with_llm(prompt)
 
         # Validate response
@@ -236,7 +240,7 @@ class TutorEngine:
                 subject=context.get("subject", "general"),
             )
             if not validation_result["is_valid"]:
-                logger.warning("Regenerated response still invalid; returning best effort")
+                raise TutorProviderError("The tutor could not generate a suitable reply")
 
         # Update conversation history
         self.conversation_history.append({"role": "student", "content": student_query})
@@ -276,13 +280,16 @@ class TutorEngine:
             Formatted prompt string for LLM
         """
         age = context.get("age", 8)
-        grade = context.get("grade", "3")
+        grade = context.get("grade")
         subject = context.get("subject", "general")
 
         # Get base template
         template = self.template_manager.get_template(
             subject=subject, template_type=response_type.value
         )
+
+        if not grade:
+            template = template.replace(" in grade {grade}", "")
 
         # Build context section
         context_section = self._build_context_section(context, concept_data)
@@ -305,6 +312,8 @@ class TutorEngine:
             hint_level=self.hint_level.value,
         )
 
+        if context.get("language") and context["language"] != "en":
+            prompt += f"\nRespond in the learner's language ({context['language']})."
         return prompt
 
     def guide_to_answer(
@@ -351,7 +360,7 @@ class TutorEngine:
 
         Args:
             concept_id: ID of concept to explain
-            student_age: Student's age (6-12)
+            student_age: Student's age in years
             current_understanding: Student's current understanding (optional)
 
         Returns:
@@ -632,32 +641,19 @@ class TutorEngine:
 
         except Exception as e:
             logger.error(f"LLM generation failed: {e}")
+            if not self.offline_fallback:
+                raise TutorProviderError("Tutor provider unavailable") from e
             # Fallback response - keep it short for voice
             return "Hmm, let me think. What part are you stuck on?"
 
     def _get_system_prompt(self) -> str:
         """Get the system prompt for the tutor."""
-        return """You are EduLens, a friendly AI tutor for children ages 6-12.
-
-CRITICAL: Keep responses VERY SHORT (1-2 sentences max). This is for voice output.
-
-TEACHING APPROACH:
-- Ask ONE guiding question OR give ONE small hint
-- Be warm and encouraging
-- Use simple words
-
-RESPONSE LENGTH:
-- Maximum 15 words per response
-- Never list multiple questions
-- Never use bullet points
-- One sentence is ideal
-
-EXAMPLES OF GOOD RESPONSES:
-- "That's great! What comes after 5?"
-- "Nice try! Think about what half of 10 is."
-- "You got it! Let's try another one."
-
-SAFETY: Keep all content child-appropriate."""
+        return """You are EduLens, a friendly AI tutor for children and teens from primary through high school.
+Speak directly to a student. When a parent asks how to help, give them a question or demonstration they can share.
+Use one or two short sentences. Give one hint or ask one guiding question, then leave room for a reply.
+Match your language to the student's work. Use concrete examples for beginners and precise terms when needed.
+Check the student's reasoning before confirming an answer. For arithmetic, compare the numbers yourself.
+Keep content age-appropriate and never ask for personal information."""
 
     def _regenerate_safe_response(self, prompt: str, context: Dict[str, Any]) -> str:
         """Regenerate response with stricter safety constraints."""

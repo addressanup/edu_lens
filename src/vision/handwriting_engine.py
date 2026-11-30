@@ -74,7 +74,7 @@ class HandwritingCharacter:
         return {
             "character": self.character,
             "confidence": self.confidence,
-            "bounding_box": self.bounding_box,
+            "bounding_box": tuple(int(v) for v in self.bounding_box),
             "style": self.style.value,
             "alternate_predictions": [
                 {"char": char, "confidence": conf} for char, conf in self.alternate_predictions
@@ -97,7 +97,7 @@ class HandwritingWord:
         return {
             "text": self.text,
             "confidence": self.confidence,
-            "bounding_box": self.bounding_box,
+            "bounding_box": tuple(int(v) for v in self.bounding_box),
             "characters": [char.to_dict() for char in self.characters],
             "style": self.style.value,
         }

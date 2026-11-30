@@ -1,5 +1,7 @@
 # EduLens Companion App - Architecture Documentation
 
+This document describes the separate parent prototype in `app/`. The first glasses trial uses `mobile/` on the paired Android phone for setup, live status and reports. [Current Android companion](../../mobile/README.md)
+
 ## Overview
 
 The EduLens Parent Companion App is built with React Native and Expo, using modern architecture patterns for scalability, maintainability, and type safety.
@@ -445,18 +447,6 @@ npm run android
 
 ```bash
 npm run typecheck
-```
-
-### Linting
-
-```bash
-npm run lint
-```
-
-### Testing (Planned)
-
-```bash
-npm test
 ```
 
 ## Best Practices

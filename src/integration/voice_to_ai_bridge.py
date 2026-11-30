@@ -113,7 +113,7 @@ class VoiceToAIBridge:
                 r"\bwhat does .+ mean\b",
             ],
             QueryIntent.CHECK_ANSWER: [
-                r"\bis (this|that|it) (right|correct)\b",
+                r"\bis (this|that|it) (?:answer )?(right|correct)\b",
                 r"\bdid i get it\b",
                 r"\bam i right\b",
                 r"\bcheck (my|this)\b",

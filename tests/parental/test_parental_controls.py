@@ -420,11 +420,10 @@ class TestActivityMonitor(unittest.TestCase):
     def test_progress_metrics(self):
         """Test progress metrics calculation."""
         # Create sessions with improving accuracy
-        base_date = datetime.now() - timedelta(days=10)
+        base_date = datetime.now() - timedelta(days=9, hours=12)
 
         for day in range(10):
-            date = base_date + timedelta(days=day)
-            start = date.replace(hour=15, minute=0)
+            start = base_date + timedelta(days=day)
             end = start + timedelta(minutes=30)
 
             # Accuracy improves over time

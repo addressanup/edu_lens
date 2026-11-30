@@ -19,8 +19,9 @@ import {
   Platform,
 } from 'react-native';
 import { useLiveMonitor, EncouragementType } from '../../hooks/useLiveMonitor';
-import { useAuth } from '../../auth/AuthContext';
-import { api } from '../../services/api';
+import { useActiveChild } from '../../store/slices/childSlice';
+import { useAuthStore } from '../../store/slices/authSlice';
+import { apiService } from '../../services/api';
 import { colors } from '../../theme/colors';
 import { spacing } from '../../theme/spacing';
 
@@ -39,7 +40,8 @@ interface Session {
 }
 
 const LiveMonitorScreen: React.FC = () => {
-  const { children, selectedChild } = useAuth();
+  const selectedChild = useActiveChild();
+  const parentId = useAuthStore(state => state.user?.id);
 
   // State
   const [availableSessions, setAvailableSessions] = useState<Session[]>([]);
@@ -66,9 +68,10 @@ const LiveMonitorScreen: React.FC = () => {
 
   // Fetch available sessions
   const fetchSessions = useCallback(async () => {
+    if (!parentId) return;
     try {
-      const response = await api.get('/api/v1/parent/sessions');
-      const sessions = response.data.sessions || [];
+      const response = await apiService.get<{ sessions: Session[] }>('/v1/parent/sessions', { params: { parent_id: parentId } });
+      const sessions = response.data?.sessions || [];
 
       // Filter to only show sessions for the selected child
       const filtered = selectedChild
@@ -79,13 +82,14 @@ const LiveMonitorScreen: React.FC = () => {
     } catch (err) {
       console.error('Failed to fetch sessions:', err);
     }
-  }, [selectedChild]);
+  }, [parentId, selectedChild]);
 
   useEffect(() => {
+    if (!parentId) return;
     fetchSessions();
     const interval = setInterval(fetchSessions, 10000); // Refresh every 10s
     return () => clearInterval(interval);
-  }, [fetchSessions]);
+  }, [parentId, fetchSessions]);
 
   // Handle connect
   const handleConnect = useCallback(async () => {
@@ -255,7 +259,7 @@ const LiveMonitorScreen: React.FC = () => {
               value={messageText}
               onChangeText={setMessageText}
               placeholder="Type a message to your child..."
-              placeholderTextColor={colors.textSecondary}
+              placeholderTextColor={colors.neutral.text.secondary}
               autoFocus
               onSubmitEditing={handleSendMessage}
             />
@@ -288,23 +292,23 @@ const LiveMonitorScreen: React.FC = () => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: colors.background,
+    backgroundColor: colors.neutral.background,
   },
   keyboardView: {
     flex: 1,
   },
   header: {
     padding: spacing.lg,
-    backgroundColor: colors.primary,
+    backgroundColor: colors.primary.main,
   },
   title: {
     fontSize: 24,
     fontWeight: 'bold',
-    color: colors.white,
+    color: colors.neutral.white,
   },
   subtitle: {
     fontSize: 14,
-    color: colors.white,
+    color: colors.neutral.white,
     opacity: 0.8,
     marginTop: spacing.xs,
   },
@@ -313,7 +317,7 @@ const styles = StyleSheet.create({
     padding: spacing.lg,
   },
   childInfo: {
-    backgroundColor: colors.cardBackground,
+    backgroundColor: colors.neutral.surface,
     padding: spacing.md,
     borderRadius: 12,
     marginBottom: spacing.lg,
@@ -321,11 +325,11 @@ const styles = StyleSheet.create({
   childName: {
     fontSize: 18,
     fontWeight: '600',
-    color: colors.text,
+    color: colors.neutral.text.primary,
   },
   childGrade: {
     fontSize: 14,
-    color: colors.textSecondary,
+    color: colors.neutral.text.secondary,
     marginTop: spacing.xs,
   },
   sessionsContainer: {
@@ -334,11 +338,11 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 16,
     fontWeight: '600',
-    color: colors.text,
+    color: colors.neutral.text.primary,
     marginBottom: spacing.md,
   },
   noSessions: {
-    backgroundColor: colors.cardBackground,
+    backgroundColor: colors.neutral.surface,
     padding: spacing.xl,
     borderRadius: 12,
     alignItems: 'center',
@@ -346,12 +350,12 @@ const styles = StyleSheet.create({
   noSessionsText: {
     fontSize: 16,
     fontWeight: '500',
-    color: colors.textSecondary,
+    color: colors.neutral.text.secondary,
     marginBottom: spacing.sm,
   },
   noSessionsHint: {
     fontSize: 14,
-    color: colors.textSecondary,
+    color: colors.neutral.text.secondary,
     textAlign: 'center',
     lineHeight: 20,
   },
@@ -359,7 +363,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    backgroundColor: colors.cardBackground,
+    backgroundColor: colors.neutral.surface,
     padding: spacing.md,
     borderRadius: 12,
     marginBottom: spacing.sm,
@@ -367,7 +371,7 @@ const styles = StyleSheet.create({
     borderColor: 'transparent',
   },
   sessionItemSelected: {
-    borderColor: colors.primary,
+    borderColor: colors.primary.main,
   },
   sessionInfo: {
     flex: 1,
@@ -375,11 +379,11 @@ const styles = StyleSheet.create({
   sessionState: {
     fontSize: 16,
     fontWeight: '500',
-    color: colors.text,
+    color: colors.neutral.text.primary,
   },
   sessionFrames: {
     fontSize: 12,
-    color: colors.textSecondary,
+    color: colors.neutral.text.secondary,
     marginTop: 2,
   },
   sessionIndicator: {
@@ -390,7 +394,7 @@ const styles = StyleSheet.create({
     width: 12,
     height: 12,
     borderRadius: 6,
-    backgroundColor: colors.success,
+    backgroundColor: colors.success.main,
   },
   toggleRow: {
     flexDirection: 'row',
@@ -401,41 +405,41 @@ const styles = StyleSheet.create({
   },
   toggleLabel: {
     fontSize: 16,
-    color: colors.text,
+    color: colors.neutral.text.primary,
   },
   toggle: {
     width: 50,
     height: 28,
     borderRadius: 14,
-    backgroundColor: colors.border,
+    backgroundColor: colors.neutral.border,
     padding: 2,
   },
   toggleActive: {
-    backgroundColor: colors.primary,
+    backgroundColor: colors.primary.main,
   },
   toggleThumb: {
     width: 24,
     height: 24,
     borderRadius: 12,
-    backgroundColor: colors.white,
+    backgroundColor: colors.neutral.white,
   },
   toggleThumbActive: {
     transform: [{ translateX: 22 }],
   },
   connectButton: {
-    backgroundColor: colors.primary,
+    backgroundColor: colors.primary.main,
     padding: spacing.md,
     borderRadius: 12,
     alignItems: 'center',
     marginTop: spacing.lg,
   },
   connectButtonDisabled: {
-    backgroundColor: colors.border,
+    backgroundColor: colors.neutral.border,
   },
   connectButtonText: {
     fontSize: 16,
     fontWeight: '600',
-    color: colors.white,
+    color: colors.neutral.white,
   },
   // Connected view styles
   connectedHeader: {
@@ -443,7 +447,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     padding: spacing.md,
-    backgroundColor: colors.primary,
+    backgroundColor: colors.primary.main,
   },
   headerLeft: {
     flex: 1,
@@ -451,11 +455,11 @@ const styles = StyleSheet.create({
   connectedTitle: {
     fontSize: 18,
     fontWeight: 'bold',
-    color: colors.white,
+    color: colors.neutral.white,
   },
   connectedChild: {
     fontSize: 14,
-    color: colors.white,
+    color: colors.neutral.white,
     opacity: 0.8,
   },
   scrollContent: {
@@ -464,29 +468,29 @@ const styles = StyleSheet.create({
   messageInputContainer: {
     flexDirection: 'row',
     padding: spacing.md,
-    backgroundColor: colors.cardBackground,
+    backgroundColor: colors.neutral.surface,
     borderTopWidth: 1,
-    borderTopColor: colors.border,
+    borderTopColor: colors.neutral.border,
   },
   messageInput: {
     flex: 1,
-    backgroundColor: colors.background,
+    backgroundColor: colors.neutral.background,
     borderRadius: 20,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     marginRight: spacing.sm,
     fontSize: 16,
-    color: colors.text,
+    color: colors.neutral.text.primary,
   },
   sendButton: {
-    backgroundColor: colors.primary,
+    backgroundColor: colors.primary.main,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     borderRadius: 20,
     justifyContent: 'center',
   },
   sendButtonText: {
-    color: colors.white,
+    color: colors.neutral.white,
     fontWeight: '600',
   },
   cancelButton: {
@@ -494,7 +498,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   cancelButtonText: {
-    color: colors.textSecondary,
+    color: colors.neutral.text.secondary,
   },
 });
 

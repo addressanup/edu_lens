@@ -10,7 +10,8 @@ import type { ApiResponse, ApiError } from '../types';
 // Configuration
 // ============================================================================
 
-const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || 'http://localhost:3000/api';
+const SERVER_URL = (process.env.EXPO_PUBLIC_API_URL || 'http://localhost:8000').replace(/(?:\/api)?\/?$/, '');
+const API_BASE_URL = SERVER_URL + '/api';
 const API_TIMEOUT = 30000; // 30 seconds
 
 // ============================================================================
@@ -42,7 +43,7 @@ class ApiService {
     // Request interceptor - Add auth token to requests
     this.client.interceptors.request.use(
       async (config) => {
-        const token = await this.getAccessToken();
+        const token = config.url?.startsWith('/auth/') ? null : await this.getAccessToken();
 
         if (token) {
           config.headers.Authorization = `Bearer ${token}`;
@@ -64,7 +65,9 @@ class ApiService {
     // Response interceptor - Handle errors and token refresh
     this.client.interceptors.response.use(
       (response) => {
-        // Transform successful responses to standardized format
+        if (typeof response.data?.success !== 'boolean') {
+          response.data = { success: true, data: response.data };
+        }
         return response;
       },
       async (error: AxiosError) => {
@@ -73,7 +76,7 @@ class ApiService {
         };
 
         // Handle 401 Unauthorized - Token expired
-        if (error.response?.status === 401 && !originalRequest._retry) {
+        if (error.response?.status === 401 && originalRequest && !originalRequest.url?.startsWith('/auth/') && !originalRequest._retry) {
           originalRequest._retry = true;
 
           try {
@@ -92,7 +95,7 @@ class ApiService {
         }
 
         // Handle other errors
-        return Promise.reject(this.handleError(error));
+        return Promise.reject(error);
       }
     );
   }
@@ -317,7 +320,7 @@ class ApiService {
 
   async healthCheck(): Promise<boolean> {
     try {
-      const response = await this.client.get('/health');
+      const response = await this.client.get(SERVER_URL + '/health');
       return response.status === 200;
     } catch (error) {
       console.error('Health check failed:', error);
@@ -387,7 +390,7 @@ export const childrenApi = {
 
   list: (parentId?: string) =>
     apiService.get<ChildProfile[]>(
-      parentId ? `/v1/children?parent_id=${parentId}` : '/v1/children'
+      parentId ? `/v1/children?parent_id=${encodeURIComponent(parentId)}` : '/v1/children'
     ),
 
   get: (childId: string) =>

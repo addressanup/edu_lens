@@ -28,11 +28,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
-from src.ai.llm_service import LLMService
 from src.api.live_tutor import LiveTutorConfig, LiveTutorSession
 
 logger = logging.getLogger(__name__)
@@ -41,17 +40,6 @@ router = APIRouter()
 
 # Active live sessions keyed by session_id
 live_sessions: Dict[str, LiveTutorSession] = {}
-
-# Lazily-created shared LLM service (provider/model from environment)
-_llm_service: Optional[LLMService] = None
-
-
-def get_live_llm_service() -> LLMService:
-    """Create the shared LLM service on first use."""
-    global _llm_service
-    if _llm_service is None:
-        _llm_service = LLMService.from_env()
-    return _llm_service
 
 
 @router.websocket("/ws/live/{session_id}")
@@ -71,10 +59,26 @@ async def live_tutor_websocket(websocket: WebSocket, session_id: str) -> None:
         except Exception:  # noqa: BLE001 - connection may be closing
             logger.debug("Emit failed (connection closed) for %s", session_id)
 
+    tutor = websocket.app.state.tutor
+    if tutor is None:
+        await emit(
+            {
+                "type": "error",
+                "payload": {
+                    "message": "The tutor is unavailable. Check the server’s AI provider settings."
+                },
+            }
+        )
+        await websocket.close(code=1013)
+        return
+    if session_id in live_sessions:
+        await websocket.close(code=1008, reason="This session is already connected")
+        return
+
     config = LiveTutorConfig()
     session = LiveTutorSession(
         session_id=session_id,
-        llm_service=get_live_llm_service(),
+        llm_service=tutor.llm_service,
         emit=emit,
         config=config,
     )
@@ -86,11 +90,12 @@ async def live_tutor_websocket(websocket: WebSocket, session_id: str) -> None:
             "payload": {
                 "session_id": session_id,
                 "message": "Live tutor ready. Send frames, then start_observation.",
-                "vision_model": getattr(get_live_llm_service()._provider, "vision_model", None),
+                "vision_model": getattr(tutor.llm_service._provider, "vision_model", None),
             },
         }
     )
 
+    queries: set[asyncio.Task] = set()
     try:
         while True:
             message = await websocket.receive_json()
@@ -112,7 +117,9 @@ async def live_tutor_websocket(websocket: WebSocket, session_id: str) -> None:
 
             elif msg_type == "query":
                 # Run concurrently so frame ingestion continues while thinking
-                asyncio.create_task(session.handle_query(message.get("text", "")))
+                task = asyncio.create_task(session.handle_query(message.get("text", "")))
+                queries.add(task)
+                task.add_done_callback(queries.discard)
 
             elif msg_type == "start_observation":
                 await session.start()
@@ -124,6 +131,9 @@ async def live_tutor_websocket(websocket: WebSocket, session_id: str) -> None:
                 )
 
             elif msg_type == "stop_observation":
+                for task in queries:
+                    task.cancel()
+                await asyncio.gather(*queries, return_exceptions=True)
                 await session.stop()
                 await emit({"type": "observation_stopped", "payload": {}})
 
@@ -133,7 +143,7 @@ async def live_tutor_websocket(websocket: WebSocket, session_id: str) -> None:
                     config.child_name = str(cfg["child_name"])[:40]
                 if "child_age" in cfg:
                     try:
-                        config.child_age = max(4, min(14, int(cfg["child_age"])))
+                        config.child_age = max(4, min(18, int(cfg["child_age"])))
                     except (TypeError, ValueError):
                         pass
                 if "observation_interval_s" in cfg:
@@ -175,12 +185,15 @@ async def live_tutor_websocket(websocket: WebSocket, session_id: str) -> None:
     except Exception as exc:  # noqa: BLE001
         logger.error("Live tutor WebSocket error (%s): %s", session_id, exc)
     finally:
+        for task in queries:
+            task.cancel()
+        await asyncio.gather(*queries, return_exceptions=True)
         # Always stop the AI loop and drop buffered frames (privacy)
         await session.stop()
         live_sessions.pop(session_id, None)
 
 
-@router.get("/api/v1/live/sessions")
+@router.get("/api/v1/live/sessions", tags=["Tutoring"])
 async def list_live_sessions() -> Dict[str, Any]:
     """List active live tutoring sessions with stats."""
     return {
