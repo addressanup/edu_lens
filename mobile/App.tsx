@@ -206,7 +206,7 @@ function Companion() {
             {state.recordConnected && <>
               <Button quiet label="Sync learner record" disabled={busy} action={() => void perform(() => glasses!.syncRecord())} />
               {draftProfile || !state.profile ? <>
-                <Choice title="School level" choices={['Primary school', 'Middle school', 'High school']} value={profile.stage} change={v => editProfile('stage', v)} />
+                <Choice title="School level" choices={['Middle school', 'High school']} value={profile.stage} change={v => editProfile('stage', v)} />
                 <Choice title="Practice goal" choices={['Understand the example', 'Practise on my own', 'Review later']} value={profile.goal} change={v => editProfile('goal', v)} />
                 <Choice title="Preferred support" choices={['Spoken and visual', 'Spoken only', 'Slower speech']} value={profile.support} change={v => editProfile('support', v)} />
                 <Text style={styles.body}>Learning language · English for this rehearsal</Text>

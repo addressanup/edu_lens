@@ -79,7 +79,8 @@ class PhoneStandActivity : Activity() {
               && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
             status.text = "Camera on. Ask about the page or say “use the example”."
           }
-        }, { stopWithMessage("The phone camera stopped. Check camera access and start a new lesson.") }).also { it.open() }
+        }, { stopWithMessage("The phone camera stopped. Check camera access and start a new lesson.") })
+        camera?.open()
         for (event in link.events) {
           if (event.optInt("id", -1) != turn) continue
           when (event.optString("type")) {

@@ -209,7 +209,7 @@ async def teach(ws, llm, turn, question, next_view, history, visuals, awaiting_p
                 await deliver_fraction(ws, turn, reply, visuals)
                 return
             if llm is None:
-                message = ("Page reading is unavailable. Say “use the example” to practise equivalent fractions."
+                message = ("Page reading is unavailable. Say “use the example” to try built-in math practice."
                            if lesson.phase == "page" else
                            "Live questions are unavailable. Say “explain again” to replay the example, or “my turn” to practise.")
                 await deliver_fraction(ws, turn, lesson.reply(message), visuals)
@@ -229,7 +229,7 @@ async def teach(ws, llm, turn, question, next_view, history, visuals, awaiting_p
                 return
             prompt = TEACH + (VISUAL if visuals else "The glasses have no active display. Omit visual cues.")
             if lesson is not None:
-                prompt += (f" This is guided math practice on the confirmed example {lesson.page}. "
+                prompt += (f" This is math practice for ages 13 and up on the confirmed example {lesson.page}. "
                            "Stay with that problem. Never score an independent attempt or give its answer.")
                 if lesson.stage:
                     prompt += f" The family selected {lesson.stage.lower()}."

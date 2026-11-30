@@ -1,3 +1,4 @@
+import json
 import asyncio
 import base64
 import threading
@@ -396,3 +397,41 @@ def test_legacy_spoken_response_is_not_proof_and_recent_success_supersedes_old_g
 def test_only_three_product_routes():
     from src.api.main import app
     assert {r.path for r in app.routes} == {URL, "/health", "/api/v1/learning-record/sync"}
+
+
+@pytest.mark.parametrize(("explanation", "expected"), [
+    ("I guessed", "guessed_or_unclear"), ("banana purple", "guessed_or_unclear"),
+    ("I multiplied both by banana purple", "guessed_or_unclear"),
+    ("I multiplied the numerator and denominator by two", "valid"),
+    ("I multiplied 3 and 4 by 2", "valid"), ("I tripled both", "misconception"),
+    ("I added four to both", "misconception"),
+])
+def test_reasoning_evidence_is_scored_independently_of_correct_answer(explanation, expected):
+    lesson = FractionLesson()
+    lesson.turn("my turn")
+    assert lesson.turn("six out of eight")["check"]["result"] == "matched"
+    evidence = lesson.turn(explanation)["check"]
+    assert evidence["reasoningStatus"] == expected
+    assert explanation not in evidence.values()
+
+
+def test_parallel_review_prefers_a_fresh_question_from_history():
+    lesson = FractionLesson([
+        {"item": 0, "result": "revisit", "started": 2, "reasoningStatus": "misconception", "gap": "additive_scaling"},
+        {"item": 1, "result": "matched", "started": 1, "reasoningStatus": "valid"},
+    ])
+    assert "Adding the same amount" in lesson.turn("my turn")["speech"][0]
+    assert lesson.turn("my turn")["check"]["item"] == 2
+
+
+@pytest.mark.parametrize("signal", ["support", "assessment"])
+def test_page_reader_can_latch_a_pause(api, signal):
+    client, provider = api
+    provider.page_reading = json.dumps({"page": signal})
+    with client.websocket_connect(URL) as ws:
+        ws.send_json({"type": "start", "lesson": "math"})
+        ws.receive_json()
+        ws.send_bytes(VIDEO)
+        first = exchange(ws, 1, "Read my worksheet")
+        assert exchange(ws, 2, "my turn")[0]["text"] == first[0]["text"]
+    assert len(provider.calls) == 1

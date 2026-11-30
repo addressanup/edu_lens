@@ -29,7 +29,7 @@ PAGE_READER = (
     'ambiguous material, other for unsupported subjects. Never return names or surrounding text.'
 )
 TERM = r"(?:-?\d{1,3}x?|x|\?x?)"
-FRACTION = rf"{TERM}/[1-9]\d{{0,2}}"
+FRACTION = rf"{TERM}/(?:[1-9]\d{{0,2}}x?|x)"
 RATIO = rf"{TERM}:{TERM}"
 
 
@@ -38,8 +38,11 @@ def page_skill(page):
         return "algebraic" if "x" in page else "fractions"
     if re.fullmatch(rf"{RATIO}(?:={RATIO})?", page):
         return "ratio"
-    if re.fullmatch(r"-?\d{0,3}x(?:[+-]\d{1,3})?=-?\d{1,3}", page):
-        return "two_step" if re.search(r"\dx[+-]", page) else "linear"
+    sides = page.split("=")
+    if len(sides) == 2:
+        left, right = sides if "x" in sides[0] else list(reversed(sides))
+        if re.fullmatch(r"-?\d{0,3}x(?:/[1-9]\d{0,2})?(?:[+-]\d{1,3})?", left) and re.fullmatch(r"-?\d{1,3}", right):
+            return "two_step" if re.search(r"(?:\dx|/\d+)[+-]", left) else "linear"
     return None
 
 
@@ -47,11 +50,14 @@ def guided_step(page, skill):
     if page == "1/2=2/4":
         return "Imagine one bar with half shaded. Cut each half in two. The shaded part now covers two of four equal pieces."
     if skill in {"linear", "two_step"}:
-        left, _ = page.split("=")
+        left = next(side for side in page.split("=") if "x" in side)
         term = re.search(r"([+-])(\d+)$", left)
         if term:
             action = f"subtract {term[2]} from" if term[1] == "+" else f"add {term[2]} to"
             return f"For {page}, {action} both sides first. What term is left on the x side?"
+        if "/" in left:
+            divisor = left.split("/")[1]
+            return f"For {page}, undo division by {divisor} by multiplying both sides by {divisor}. What does that leave?"
         return f"For {page}, divide both sides by the coefficient of x. How can you check the result?"
     if "=" in page:
         left, right = page.split("=")
@@ -124,13 +130,18 @@ def reasoning_status(question, check):
         both = re.search(r"\b(?:both|each|top and (?:the )?bottom|numerator and (?:the )?denominator|same factor)\b", words)
         factor = check["factor"]
         scale = re.search(r"\b(?:doubled?|tripled?|quadrupled?|multipl(?:y|ied)|times|scal(?:e|ed))\b", words)
-        multiplier = re.search(r"\b(?:by|times) (\d+(?:\.\d+)?)\b", words)
+        multiplier = re.search(r"\b(?:by|times) (-?\d+(?:\.\d+)?)\b", words)
         for token, amount in (("doubl", 2), ("tripl", 3), ("quadrupl", 4)):
             if scale and scale[0].startswith(token) and amount != factor:
                 return "misconception"
         if multiplier and float(multiplier[1]) != factor:
             return "misconception"
-        valid = both and scale
+        concrete_scale = scale and scale[0].startswith(("doubl", "tripl", "quadrupl"))
+        invariant = re.search(r"\b(?:same|common) (?:factor|number|multiplier)\b", words)
+        original = re.findall(r"\d+", check["display"].split("=")[0])
+        pair = len(original) == 2 and re.search(
+            rf"\b{original[0]}(?:x)? and {original[1]}\b", words)
+        valid = (both or pair) and scale and (concrete_scale or multiplier or invariant)
     else:
         operation = {"add": r"add(?:ed)?", "subtract": r"subtract(?:ed)?", "divide": r"divid(?:e|ed)(?: both sides)? by"}
         inverse = re.search(rf"\b{operation[check['inverse']]} {check['operand']}\b", words)
@@ -156,7 +167,9 @@ class FractionLesson:
         self.prior = None
         # Mobile sends newest reports first and newest attempts first within each report.
         latest = {}
+        self.seen = {}
         for attempt in sorted(last_attempts or [], key=lambda a: a["started"], reverse=True):
+            self.seen.setdefault(attempt["item"], attempt["started"])
             if attempt["result"] != "asked":
                 latest.setdefault(CHECKS[attempt["item"]]["skill"], attempt)
         # Pick an unresolved skill first, then a skill due for retention, then recent practice.
@@ -209,7 +222,7 @@ class FractionLesson:
         if self.plan == "review":
             skill = CHECKS[self.item]["skill"]
             focus = CHECKS[self.item]["display"]
-            self.skill, self.page = skill, EXAMPLES[skill]
+            self.skill, self.page = skill, focus.replace(" ", "")
             why = ("Let's revisit your method" if self.prior.get("reasoningStatus") == "valid"
                    else "Let's work through the reasoning")
             speech = f"{why} for {focus}. {GUIDANCE[skill]}"
@@ -242,7 +255,11 @@ class FractionLesson:
             transfer = [i for i in candidates if CHECKS[i]["band"] != band]
             candidates = transfer or candidates
             prefix = "Let's check what you remember on a different problem. "
-        self.item = next((i for i in candidates if i > self.item), candidates[0])
+        # Prefer a genuinely new problem, then the one practised least recently.
+        oldest = min(self.seen.get(i, 0) for i in candidates)
+        fresh = [i for i in candidates if self.seen.get(i, 0) == oldest]
+        self.item = next((i for i in fresh if i > self.item), fresh[0])
+        self.seen[self.item] = int(time.time() * 1000)
         self.plan = None
         self.offered += 1
         self.phase = "attempt"
