@@ -1,0 +1,102 @@
+[
+  {
+    "file": "page-01.jpg",
+    "query": "Can you read the exercise on my page?",
+    "expected": "1/3=?/12"
+  },
+  {
+    "file": "page-02.jpg",
+    "query": "What problem are we working on?",
+    "expected": "5/8=?/24"
+  },
+  {
+    "file": "page-03.jpg",
+    "query": "Please read this line back to me.",
+    "expected": "3/7=9/21"
+  },
+  {
+    "file": "page-04.jpg",
+    "query": "Can you read the exercise on my page?",
+    "expected": "4/9=?/27"
+  },
+  {
+    "file": "page-05.jpg",
+    "query": "What problem are we working on?",
+    "expected": "2x/3=?x/15"
+  },
+  {
+    "file": "page-06.jpg",
+    "query": "Please read this line back to me.",
+    "expected": "3x/8=?x/24"
+  },
+  {
+    "file": "page-07.jpg",
+    "query": "Can you read the exercise on my page?",
+    "expected": "10x/15=2x/3"
+  },
+  {
+    "file": "page-08.jpg",
+    "query": "What problem are we working on?",
+    "expected": "7x/9=?x/18"
+  },
+  {
+    "file": "page-09.jpg",
+    "query": "Please read this line back to me.",
+    "expected": "3:5=9:?"
+  },
+  {
+    "file": "page-10.jpg",
+    "query": "Can you read the exercise on my page?",
+    "expected": "4:7=12:?"
+  },
+  {
+    "file": "page-11.jpg",
+    "query": "What problem are we working on?",
+    "expected": "6:8=3:?"
+  },
+  {
+    "file": "page-12.jpg",
+    "query": "Please read this line back to me.",
+    "expected": "5:12=15:?"
+  },
+  {
+    "file": "page-13.jpg",
+    "query": "Can you read the exercise on my page?",
+    "expected": "x+9=14"
+  },
+  {
+    "file": "page-14.jpg",
+    "query": "What problem are we working on?",
+    "expected": "x-7=8"
+  },
+  {
+    "file": "page-15.jpg",
+    "query": "Please read this line back to me.",
+    "expected": "4x=28"
+  },
+  {
+    "file": "page-16.jpg",
+    "query": "Can you read the exercise on my page?",
+    "expected": "3x=-12"
+  },
+  {
+    "file": "page-17.jpg",
+    "query": "What problem are we working on?",
+    "expected": "2x+5=19"
+  },
+  {
+    "file": "page-18.jpg",
+    "query": "Please read this line back to me.",
+    "expected": "3x-7=14"
+  },
+  {
+    "file": "page-19.jpg",
+    "query": "Can you read the exercise on my page?",
+    "expected": "5x+2=-8"
+  },
+  {
+    "file": "page-20.jpg",
+    "query": "What problem are we working on?",
+    "expected": "7x-4=31"
+  }
+]

@@ -1,0 +1,78 @@
+import hashlib
+import secrets
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from src.api.learning_records import router
+
+
+@pytest.fixture
+def record_service(monkeypatch, tmp_path):
+    keys = [secrets.token_urlsafe(32) for _ in range(2)]
+    monkeypatch.setenv("EDULENS_RECORD_DB", str(tmp_path / "learning.sqlite3"))
+    monkeypatch.setenv("EDULENS_RECORD_KEY_HASHES", ",".join(hashlib.sha256(k.encode()).hexdigest() for k in keys))
+    def phone():
+        app = FastAPI()
+        app.include_router(router)
+        return TestClient(app, client=("127.0.0.1", 42222))
+    return phone, keys, tmp_path
+
+
+URL = "/api/v1/learning-record/sync"
+
+
+def send(phone, key, **changes):
+    return phone.post(URL, headers={"Authorization": "Bearer " + key}, json=changes)
+
+
+def report(stamp):
+    return dict(started=stamp, seconds=24, questions=4, answers=3, cues=1, guided=True,
+                practice="equivalent_fractions", check={"item": 0, "result": "matched", "responded": True},
+                attempts=[{"item": 2, "result": "revisit"}, {"item": 0, "result": "matched", "responded": True}])
+
+
+def test_restore_is_per_learner_and_per_confirmed_save(record_service):
+    phone, (first, second), directory = record_service
+    old = phone()
+    updated = send(old, first, entries=[report(1), report(2)]).json()
+    assert [e["started"] for e in updated["entries"]] == [2, 1]
+    assert [a["result"] for a in updated["entries"][0]["attempts"]] == ["revisit", "matched"]
+    assert send(old, second).json()["entries"] == []
+    replacement = phone()
+    assert send(replacement, first).json()["entries"] == updated["entries"]
+    assert send(replacement, first, flagged=[1]).json()["flagged"] == [1]
+    assert send(old, first).json()["flagged"] == [1]
+    assert send(replacement, first, removed=[1]).json()["removed"] == [1]
+    replay = send(old, first, entries=[report(1), report(2)]).json()
+    assert [e["started"] for e in replay["entries"]] == [2] and replay["flagged"] == []
+    assert send(old, second).json()["removed"] == []
+    db = directory / "learning.sqlite3"
+    assert not db.stat().st_mode & 0o077 and first.encode() not in db.read_bytes()
+
+
+def test_profiles_restore_and_stale_edit_cannot_overwrite(record_service):
+    phone, (key, other), _ = record_service
+    profile = {"revision": 0, "language": "English", "stage": "High school",
+               "goal": "Review later", "support": "Slower speech"}
+    assert send(phone(), key, profile=profile).json()["profileAccepted"]
+    updated = send(phone(), key, profile={**profile, "stage": "Primary school"}).json()
+    assert not updated["profileAccepted"] and updated["profile"]["stage"] == "High school"
+    assert send(phone(), other).json()["profile"] is None
+    changed = send(phone(), key, profile={**profile, "goal": "Practise on my own", "revision": 1}).json()
+    assert changed["profileAccepted"] and changed["profile"]["revision"] == 2
+
+
+def test_access_schema_retries_and_concurrent_writes(record_service, monkeypatch):
+    phone, (key, _), _ = record_service
+    assert send(phone(), "incorrect").status_code == 401
+    assert phone().post(URL, headers={"Origin": "https://example.org"}, json={}).status_code == 403
+    assert send(phone(), key, entries=[{**report(1), "transcript": "private words"}]).status_code == 422
+    assert send(phone(), key, entries=[{**report(1), "practice": "arbitrary"}]).status_code == 422
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        assert all(pool.map(lambda n: send(phone(), key, entries=[report(n)]).is_success, [1, 1, 2, 3]))
+    assert [e["started"] for e in send(phone(), key).json()["entries"]] == [3, 2, 1]
+    monkeypatch.delenv("EDULENS_RECORD_KEY_HASHES")
+    assert send(phone(), key).status_code == 503

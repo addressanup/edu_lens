@@ -1,96 +1,41 @@
 # EduLens
 
-**An AI learning companion for everyone.**
-
-EduLens helps people understand what they are working on through camera-aware guidance, questions, and spoken explanations. Point a camera at learning material, ask a question, and work through the next step with an AI tutor.
-
-The product vision covers independent study, everyday curiosity, and developing new skills. Guidance should adapt to a person's knowledge, goals, and preferred pace, without assuming a particular age or educational stage.
-
-## What is in this repository
-
-EduLens is an alpha-stage project. The current implementation includes:
-
-- **Live camera tutoring:** a mobile client streams frames over WebSocket; the backend uses visual context to answer questions and offer hints.
-- **Audio-first guidance:** the mobile client can read tutoring responses aloud.
-- **Text and image questions:** a FastAPI backend exposes tutoring endpoints and a browser demo.
-- **Learning components:** modules for OCR, handwriting recognition, subject reasoning, personalization, and progress tracking.
-- **Configurable AI providers:** integrations for DeepSeek, OpenAI, Anthropic, Google, Azure OpenAI, and Ollama. Capabilities depend on the selected provider and model.
-
-The general-audience positioning is the product direction. Some existing interfaces, prompts, and data models still reflect earlier audience assumptions; their migration is separate from this documentation update. This repository does not yet establish complete support for every subject or learning level.
-
-## How it works
-
-1. Start a learning session in the mobile app or browser demo.
-2. Share a question or camera view of the material you are exploring.
-3. The backend sends the relevant question and visual context to the configured AI service.
-4. EduLens returns guidance; the mobile client can speak the response.
-
-Live camera frames are held in backend memory for the session and cleared when it ends. Frames sent to an external AI provider are also subject to that provider's data handling. Smart glasses are a longer-term direction; the current mobile client uses a phone camera.
+EduLens is a local Android homework tutor. The companion sends recent worksheet views and spoken questions over a paired loopback connection. The server handles practice checks locally and uses OpenAI Realtime for page reading and guided questions.
 
 ## Local setup
 
-Use Python 3.11 or later. The mobile client also requires Node.js, npm, and an Expo-compatible device or emulator.
+Use Python 3.11 or newer and Node.js. Run these commands from the repository root.
 
-```bash
-git clone https://github.com/addressanup/edu_lens.git
-cd edu_lens
+```sh
 python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env
-```
-
-Edit `.env` to select `LLM_PROVIDER` and set that provider's API key. The example defaults to DeepSeek. Camera tutoring requires a vision-capable model supported by your provider; check the configuration before starting a live session. Optional audio and security dependencies are listed in `requirements_audio.txt` and `requirements_security.txt`.
-
-Start the backend:
-
-```bash
-python -m uvicorn src.api.main:app --host 127.0.0.1 --port 8000
-```
-
-- Browser demo: <http://127.0.0.1:8000/demo>
-- API documentation: <http://127.0.0.1:8000/docs>
-- Health endpoint: <http://127.0.0.1:8000/health>
-
-To run the mobile client:
-
-```bash
-cd mobile
-npm install
-npm start
-```
-
-For a phone on a trusted local Wi-Fi network, start the backend with `--host 0.0.0.0` and set the app's server address to `http://<your-computer-LAN-IP>:8000`. Authentication is not yet implemented across the API, so this setup is for local development, not a public deployment.
-
-## Repository map
-
-| Path | Purpose |
-| --- | --- |
-| `src/api/` | REST API, WebSocket connections, and live tutoring sessions |
-| `src/ai/` | AI providers, tutoring, reasoning, personalization, and safety |
-| `src/vision/` | OCR, handwriting, and visual processing |
-| `src/audio/` | Speech recognition, speech synthesis, and audio processing |
-| `src/observation/` | Scene analysis and intervention logic |
-| `mobile/` | Expo mobile camera-tutoring client |
-| `app/` | Earlier companion application |
-| `web/` | Browser demo |
-| `configs/` | Subsystem configuration |
-| `tests/` | Automated tests |
-| `docs/` | Technical documentation and engineering history |
-
-The root `agents/`, `orchestrator/`, `core/`, `templates/`, and `cli.py` belong to the development orchestration scaffold retained in the repository. The EduLens application code lives under `src/`; the scaffold is not the product.
-
-## Development checks
-
-Install development dependencies, then run the local gate:
-
-```bash
+. .venv/bin/activate
 pip install -r requirements-dev.txt
+(cd mobile && npm ci)
 make test-gate
+make serve
 ```
 
-The gate covers unit, API, AI, safety, and audio suites. Additional integration and performance suites live under `tests/`. GitHub Actions workflows are currently absent; run checks locally before shipping changes. This README does not claim a fresh passing test run.
+Set server credentials in an ignored `.env`. Use `adb reverse tcp:8000 tcp:8000` on the Android phone. The only routes are `GET /health`, the lesson WebSocket at `/api/v1/glasses/live` and the private record sync at `POST /api/v1/learning-record/sync`. See the [Android setup guide](mobile/README.md).
 
-## Product direction
+## Lesson and records
 
-See [the product overview](concept_note.md) for the intended audience, experience, and development priorities. Historical specifications and engineering reports describe earlier milestones and may not reflect the current product direction.
+The 13+ pilot covers numeric and algebraic fractions, ratios, and one- and two-step linear equations. Confirm the worksheet readback, ask for guidance, then say “my turn”. Independent answers and explanations are checked locally. A returning learner gets a fresh parallel question after reviewing a gap, or a transfer question after at least three days when the answer and method matched. The existing parent report shows reasoning outcomes, elapsed days on retention checks and the camera source.
+
+Set `EDULENS_RECORD_DB` and `EDULENS_RECORD_KEY_HASHES` to enable private record sync. Without a learner key the companion keeps its most recent guest lesson. The reproducible three-learner rehearsal uses a temporary server, three disposable keys and a new SQLite database.
+
+```sh
+.venv/bin/python -m pytest tests/api/test_two_lessons.py -q -s --no-cov
+```
+
+## Live model benchmark
+
+Set `OPENAI_API_KEY` on the server and run the commands below. Each run starts its own loopback server, reads 20 distinct local worksheet JPEGs and sends the same recognized-question text as the Android client. The reference answer is used only by the scorer. The fixtures exercise printed expressions, including negative values and missing terms. They are synthetic pages.
+
+```sh
+.venv/bin/python scripts/eval_pages.py
+EDULENS_REALTIME_MODEL=gpt-realtime-2.1-mini .venv/bin/python scripts/eval_pages.py
+```
+
+The default model is `gpt-realtime-2.1`. The harness reports exact readbacks out of 20 and median and nearest-rank p95 time from the question to the complete page readback. It prices actual provider usage by modality, including cached input. The 15-minute estimate assumes **three page reads and twelve guided questions**. Local checks add no model cost. Targets are at least 18 correct pages, median below 2,500 ms and projected cost at most $0.35. Exit code 1 signals a missed or incomplete measurement. Exit code 2 means the key is missing.
+
+The health response contains aggregate token cost, calls without usable billing details, and latency over the last 1,024 turns. Telemetry stores only counts, durations and cost. [OpenAI token pricing](https://developers.openai.com/api/docs/pricing)

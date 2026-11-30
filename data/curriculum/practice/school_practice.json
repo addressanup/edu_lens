@@ -1,0 +1,62 @@
+{
+  "counting": {
+    "topic": "Counting",
+    "activity": "Line up six objects. Touch each one once as you count them."
+  },
+  "addition": {
+    "topic": "Addition",
+    "activity": "Put out three objects, then add two more. Ask how many there are altogether."
+  },
+  "subtraction": {
+    "topic": "Subtraction",
+    "activity": "Start with five objects and take two away. Show how many are left."
+  },
+  "multiplication": {
+    "topic": "Equal groups",
+    "activity": "Make three groups of two objects. Ask how you could count them without starting at one."
+  },
+  "division": {
+    "topic": "Sharing equally",
+    "activity": "Share eight objects between two plates. Ask how you can tell each plate has the same number."
+  },
+  "fractions": {
+    "topic": "Fractions",
+    "activity": "Fold a strip of paper in half. Ask how you can tell the two parts are equal."
+  },
+  "shapes": {
+    "topic": "Shapes",
+    "activity": "Find two objects with different shapes. Compare their sides or corners."
+  },
+  "phonics": {
+    "topic": "Letter sounds",
+    "activity": "Say “sun” slowly together. Ask which sound comes first, then find another word that starts the same way."
+  },
+  "reading": {
+    "topic": "Reading for meaning",
+    "activity": "Read a short paragraph together. Ask what happened and which words gave the clue."
+  },
+  "writing": {
+    "topic": "Writing a sentence",
+    "activity": "Choose one detail about a familiar object. Write a sentence that helps someone picture it."
+  },
+  "measurement": {
+    "topic": "Measuring",
+    "activity": "Choose two objects and line up their ends. Ask how you can tell which is longer."
+  },
+  "equivalent_fractions": {
+    "topic": "Equivalent fractions",
+    "activity": "Draw two strips of the same length. Choose a fraction, then show the same amount using smaller equal parts."
+  },
+  "ratios": {
+    "topic": "Proportional ratios",
+    "activity": "Scale a recipe and check both quantities change by the same factor."
+  },
+  "algebraic_fractions": {
+    "topic": "Algebraic fractions",
+    "activity": "Scale a numerator and denominator together, keeping the variable."
+  },
+  "equations": {
+    "topic": "Linear equations",
+    "activity": "Substitute your solution into both sides of a new equation."
+  }
+}

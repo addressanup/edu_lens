@@ -1,5 +1,1 @@
-"""EduLens API Server."""
-
-from .main import app
-
-__all__ = ["app"]
+"""Local lesson and record routes."""
