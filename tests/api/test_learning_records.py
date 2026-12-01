@@ -2,6 +2,7 @@ import hashlib
 import secrets
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 
 import pytest
 from fastapi import FastAPI
@@ -83,29 +84,30 @@ def test_incremental_sync_preserves_offline_edits_retries_and_deletions(record_s
     phone, (key, sibling), _ = record_service
     client = phone()
 
-    def delta(cursor, **changes):
-        reply = client.post(URL, params={"since": cursor}, headers={"Authorization": "Bearer " + key}, json=changes)
+    def delta(state, **changes):
+        reply = client.post(URL, params={"since": state["cursor"], "syncToken": state["syncToken"]},
+                            headers={"Authorization": "Bearer " + key}, json=changes)
         reply.raise_for_status()
         return reply.json()
 
     initial = send(client, key, entries=[report(20), report(30)]).json()
     cursor = initial["cursor"]
     send(client, sibling, entries=[report(100)])
-    assert delta(cursor)["entries"] == [] and delta(cursor)["cursor"] == cursor
+    assert delta(initial)["entries"] == [] and delta(initial)["cursor"] == cursor
 
     # Another phone changes old reports. An offline upload can have an earlier start time.
     send(client, key, removed=[20], flagged=[30])
-    saved = delta(cursor, entries=[report(10)])
+    saved = delta(initial, entries=[report(10)])
     assert [row["started"] for row in saved["entries"]] == [30, 10]
     assert saved["flagged"] == [30] and saved["removed"] == [20]
-    assert delta(cursor, entries=[report(10)]) == saved
+    assert delta(initial, entries=[report(10)]) == saved
 
     current = saved["cursor"]
-    stale = delta(current, entries=[report(20)], flagged=[30], removed=[20])
+    stale = delta(saved, entries=[report(20)], flagged=[30], removed=[20])
     assert stale["cursor"] == current and stale["removed"] == [20] and stale["flagged"] == [30]
-    fresh = delta(current)
+    fresh = delta(saved)
     assert fresh["entries"] == fresh["removed"] == fresh["flagged"] == []
-    assert delta(current + 100)["entries"] == send(client, key).json()["entries"]
+    assert delta(saved | {"cursor": current + 100})["entries"] == send(client, key).json()["entries"]
 
 
 def test_incremental_sync_upgrades_existing_records(record_service):
@@ -119,7 +121,48 @@ def test_incremental_sync_upgrades_existing_records(record_service):
     client = phone()
     restored = send(client, key).json()
     assert restored["entries"] == [{"started": 2}] and restored["flagged"] == [2] and restored["removed"] == [1]
-    updated = client.post(URL, params={"since": restored["cursor"]}, headers={"Authorization": "Bearer " + key},
+    legacy = client.post(URL, params={"since": restored["cursor"]}, headers={"Authorization": "Bearer " + key}, json={})
+    assert legacy.json() == restored
+    updated = client.post(URL, params={"since": restored["cursor"], "syncToken": restored["syncToken"]},
+                          headers={"Authorization": "Bearer " + key},
                           json={"entries": [report(3)]}).json()
     assert [row["started"] for row in updated["entries"]] == [3]
     assert updated["cursor"] > restored["cursor"] and updated["removed"] == []
+
+
+@pytest.mark.parametrize("new_writes", [0, 1, 2])
+def test_restored_database_replaces_divergent_device_history(record_service, new_writes):
+    phone, (key, sibling), directory = record_service
+    client = phone()
+    def sync_from(snapshot, owner=key, **changes):
+        reply = client.post(URL, params={"since": snapshot["cursor"], "syncToken": snapshot["syncToken"]},
+                            headers={"Authorization": "Bearer " + owner}, json=changes)
+        reply.raise_for_status()
+        return reply.json()
+
+    live = directory / "learning.sqlite3"
+    backup = directory / "backup.sqlite3"
+    def copy_database(source, destination):
+        with closing(sqlite3.connect(source)) as src, closing(sqlite3.connect(destination)) as dst:
+            src.backup(dst)
+
+    common = send(client, key, entries=[report(1), report(2)]).json()
+    assert common["fullSnapshot"]
+    copy_database(live, backup)
+    device = sync_from(common, entries=[report(3)], removed=[1], flagged=[2])
+    assert not device["fullSnapshot"] and device["removed"] == [1] and device["flagged"] == [2]
+    assert not sync_from(device)["fullSnapshot"]
+    copy_database(backup, live)
+    for stamp in range(10, 10 + new_writes):
+        send(client, key, entries=[report(stamp)])
+
+    # The restored branch can be behind the phone, level with it, or ahead of it.
+    assert not sync_from(common)["fullSnapshot"]
+    recovered = sync_from(device, entries=[report(20)])
+    assert recovered["fullSnapshot"] and recovered["syncToken"] != device["syncToken"]
+    assert recovered["removed"] == recovered["flagged"] == []
+    assert {entry["started"] for entry in recovered["entries"]} == {1, 2, 20, *range(10, 10 + new_writes)}
+    assert sync_from(recovered)["entries"] == []
+    retry = sync_from(device, entries=[report(20)])
+    assert retry == recovered
+    assert sync_from(recovered, owner=sibling)["fullSnapshot"]

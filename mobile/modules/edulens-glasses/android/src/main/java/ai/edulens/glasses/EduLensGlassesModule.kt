@@ -98,7 +98,7 @@ class EduLensGlassesModule : Module() {
           "phase" to state.phase, "questions" to state.questions, "answers" to state.answers, "cues" to state.cues,
           "issue" to state.issue.ifEmpty { LessonService.issue },
           "profile" to record?.let { LearningRecord.profile(it) }?.let { profile ->
-            listOf("stage", "goal", "language", "support").associateWith { profile.getString(it) }
+            listOf("stage", "goal", "language", "support").associateWith { profile.getString(it) } + ("revision" to profile.optInt("revision"))
           },
           "recordOpen" to (record != null), "recordConnected" to LearningRecord.signedIn(),
         ) + reports
@@ -112,9 +112,9 @@ class EduLensGlassesModule : Module() {
       check(LessonService.current.value.phase == "off") { "Turn off hands-free mode before switching learners." }
       LearningRecord.close(context)
     }
-    AsyncFunction("setLearnerProfile") Coroutine { stage: String, goal: String, support: String ->
+    AsyncFunction("setLearnerProfile") Coroutine { stage: String, goal: String, support: String, revision: Int ->
       check(LessonService.current.value.phase == "off") { "Turn off hands-free mode to edit learner preferences." }
-      LearningRecord.setProfile(context, stage, goal, support)
+      LearningRecord.setProfile(context, stage, goal, support, revision)
     }
     AsyncFunction("syncRecord") Coroutine { -> LearningRecord.refresh(context) }
     AsyncFunction("flagReport") Coroutine { started: Double ->

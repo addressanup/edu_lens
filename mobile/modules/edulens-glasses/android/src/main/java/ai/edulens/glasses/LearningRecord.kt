@@ -97,11 +97,11 @@ internal object LearningRecord {
 
   fun profile(prefs: SharedPreferences) = prefs.getString("profile", null)?.let { JSONObject(it) }
 
-  suspend fun setProfile(ctx: Context, stage: String, goal: String, support: String) = network.withLock {
+  suspend fun setProfile(ctx: Context, stage: String, goal: String, support: String, revision: Int) = network.withLock {
     val key = activeKey ?: throw IllegalStateException("Reconnect to save learner preferences.")
     val prefs = checkNotNull(selected(ctx))
     val desired = JSONObject().put("stage", stage).put("language", "English").put("goal", goal).put("support", support)
-      .put("revision", profile(prefs)?.optInt("revision") ?: 0)
+      .put("revision", revision)
     sync(prefs, key, desired)
   }
 
@@ -123,7 +123,10 @@ internal object LearningRecord {
       }
       val body = JSONObject().put("entries", entries).put("removed", removed).put("flagged", flagged).put("profile", profileChange)
       val cursor = prefs.getLong("cursor", -1)
-      val request = Request.Builder().url(if (cursor < 0) URL else "$URL?since=$cursor").header("Authorization", "Bearer $key")
+      val token = prefs.getString("syncToken", null)
+      val requestFull = cursor < 0 || token == null
+      val url = if (requestFull) URL else "$URL?since=$cursor&syncToken=$token"
+      val request = Request.Builder().url(url).header("Authorization", "Bearer $key")
         .post(body.toString().toRequestBody("application/json".toMediaType())).build()
       val response = try {
         client.newCall(request).execute().use { reply ->
@@ -131,29 +134,7 @@ internal object LearningRecord {
           JSONObject(requireNotNull(reply.body).string())
         }
       } catch (e: IOException) { throw IllegalStateException("Cannot reach the record server. This phone keeps its pending work.", e) }
-      synchronized(this@LearningRecord) {
-        val updates = prefs.edit()
-        if (response.has("cursor")) updates.putLong("cursor", response.getLong("cursor")) else updates.remove("cursor")
-        updates.putString("profile", response.optJSONObject("profile")?.toString())
-        val acknowledging = changes.filter { prefs.getString(it.key, null) == it.value }.mapTo(mutableSetOf()) { it.key }
-        acknowledging.forEach { updates.remove(it) }
-        val saved = response.getJSONArray("entries")
-        for (i in 0 until saved.length()) {
-          val entry = saved.getJSONObject(i)
-          val stamp = entry.getLong("started")
-          if (prefs.getString("pending:$stamp", null) != "remove") updates.putString("entry:$stamp", entry.toString())
-        }
-        val flags = response.getJSONArray("flagged")
-        for (i in 0 until flags.length()) if (prefs.getString("pending:${flags.getLong(i)}", null) != "remove")
-          updates.putBoolean("flag:${flags.getLong(i)}", true)
-        val gone = response.getJSONArray("removed")
-        for (i in 0 until gone.length()) {
-          val stamp = gone.getLong(i)
-          updates.remove("entry:$stamp").remove("flag:$stamp").remove("pending:$stamp")
-        }
-        if (acknowledging.isNotEmpty() || saved.length() > 0 || gone.length() > 0) indexedJournal = null
-        check(updates.commit()) { "Unable to save the restored record on this phone." }
-      }
+      applySync(prefs, response, changes.associate { it.key to it.value }, requestFull)
       if (profileChange != null && !response.optBoolean("profileAccepted")) {
         updates.value++
         error("Preferences changed on another device. Review them and save again.")
@@ -161,5 +142,40 @@ internal object LearningRecord {
       profileChange = null
     } while (pending(prefs) > 0)
     updates.value++
+  }
+
+  @Synchronized internal fun applySync(prefs: SharedPreferences, response: JSONObject, uploaded: Map<String, *>, requestedFull: Boolean) {
+    val edit = prefs.edit()
+    val acknowledged = uploaded.filter { (key, action) -> prefs.getString(key, null) == action }.keys
+    fun hasLocalChange(stamp: Long) = pending(prefs, stamp) && "pending:$stamp" !in acknowledged
+    val full = response.optBoolean("fullSnapshot", requestedFull)
+    if (full) {
+      // Rebuild confirmed entries and flags from the same snapshot. Leave unsent edits in place.
+      for (stamp in index(prefs).dates) if (!hasLocalChange(stamp)) {
+        edit.remove("entry:$stamp").remove("flag:$stamp")
+      }
+    }
+    acknowledged.forEach { edit.remove(it) }
+    val saved = response.getJSONArray("entries")
+    for (i in 0 until saved.length()) {
+      val entry = saved.getJSONObject(i)
+      val stamp = entry.getLong("started")
+      if (!hasLocalChange(stamp)) edit.putString("entry:$stamp", entry.toString())
+    }
+    val flags = response.getJSONArray("flagged")
+    for (i in 0 until flags.length()) {
+      val stamp = flags.getLong(i)
+      if (!hasLocalChange(stamp)) edit.putBoolean("flag:$stamp", true)
+    }
+    val gone = response.getJSONArray("removed")
+    for (i in 0 until gone.length()) {
+      val stamp = gone.getLong(i)
+      edit.remove("entry:$stamp").remove("flag:$stamp").remove("pending:$stamp")
+    }
+    edit.putString("profile", response.optJSONObject("profile")?.toString())
+    if (response.has("cursor")) edit.putLong("cursor", response.getLong("cursor")) else edit.remove("cursor")
+    edit.putString("syncToken", if (response.has("syncToken")) response.getString("syncToken") else null)
+    if (full || acknowledged.isNotEmpty() || saved.length() > 0 || gone.length() > 0) indexedJournal = null
+    check(edit.commit()) { "Unable to save the restored record on this phone." }
   }
 }

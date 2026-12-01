@@ -31,7 +31,7 @@ function Choice({ title, choices, value, change }: { title: string; choices: str
   </View>;
 }
 
-const startingProfile: Profile = { stage: 'High school', language: 'English', goal: 'Understand the example', support: 'Spoken and visual' };
+const startingProfile: Profile = { revision: 0, stage: 'High school', language: 'English', goal: 'Understand the example', support: 'Spoken and visual' };
 
 function Companion() {
   const [state, setState] = useState(initial);
@@ -82,7 +82,8 @@ function Companion() {
   const report = state.selectedReport?.started === selectedReport ? state.selectedReport : state.report;
   const attempts = report?.attempts ?? (report?.check ? [report.check] : []);
   const profile = draftProfile ?? state.profile ?? startingProfile;
-  const editProfile = (field: keyof Profile, value: string) => setDraftProfile({ ...profile, [field]: value });
+  const staleProfile = draftProfile != null && draftProfile.revision !== (state.profile?.revision ?? 0);
+  const editProfile = (field: 'stage' | 'goal' | 'support', value: string) => setDraftProfile({ ...profile, [field]: value });
   async function saveTutorName(value: string) {
     const saved = await glasses!.setTutorName(value);
     if (mounted.current) {
@@ -209,8 +210,12 @@ function Companion() {
                 <Choice title="Practice goal" choices={['Understand the example', 'Practise on my own', 'Review later']} value={profile.goal} change={v => editProfile('goal', v)} />
                 <Choice title="Preferred support" choices={['Spoken and visual', 'Spoken only', 'Slower speech']} value={profile.support} change={v => editProfile('support', v)} />
                 <Text style={styles.body}>Learning language · English for this rehearsal</Text>
-                <Button label="Save preferences" disabled={busy} action={() => void perform(async () => {
-                  await glasses!.setLearnerProfile(profile.stage, profile.goal, profile.support); setDraftProfile(null);
+                {staleProfile && <>
+                  <Text style={styles.body}>These preferences changed on another device. Load the current settings to edit them.</Text>
+                  <Button quiet label="Load current preferences" disabled={busy} action={() => { setDraftProfile(state.profile); setError(''); }} />
+                </>}
+                <Button label="Save preferences" disabled={busy || staleProfile} action={() => void perform(async () => {
+                  await glasses!.setLearnerProfile(profile.stage, profile.goal, profile.support, profile.revision); setDraftProfile(null);
                 })} />
               </> : <><Text style={styles.body}>{profile.stage} · {profile.language} · {profile.goal} · {profile.support}</Text>
                 <Button quiet label="Edit learner preferences" action={() => setDraftProfile(profile)} /></>}

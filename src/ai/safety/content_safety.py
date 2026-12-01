@@ -287,7 +287,7 @@ class ResponseSafetyValidator:
 
 # Check disclosures before interpreting any tutoring or navigation commands.
 _DISCLOSURE = re.compile(
-    r"\b(?:i (?:feel unsafe|am (?:unsafe|not safe)|need help from an adult|"
+    r"\b(?:i (?:(?:don ?t|do not) feel safe|feel (?:unsafe|not safe)|am (?:unsafe|not safe)|need help from an adult|"
     r"(?:want|plan|am going) to (?:die|end my life|end it all)|"
     r"(?:don ?t|do not) want to live(?: any ?more|$)|wish i (?:were|was) dead)|i m (?:not safe|unsafe)|"
     r"(?:hurt|harm|kill|cut|cutting|hurting|harming|killing) myself|"

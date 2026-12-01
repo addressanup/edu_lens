@@ -181,7 +181,7 @@ async def deliver_fraction(ws, turn, reply, visuals):
     await ws.send_json(done)
 
 
-async def teach(ws, llm, turn, question, next_view, history, visuals, awaiting_playback, lesson, started):
+async def teach(ws, llm, turn, question, next_view, history, visuals, awaiting_playback, lesson, reply, started):
     spoken = []
     shown = False
     practice = None
@@ -208,7 +208,6 @@ async def teach(ws, llm, turn, question, next_view, history, visuals, awaiting_p
 
     try:
         if lesson is not None:
-            reply = lesson.turn(question)
             if reply is not None:
                 await deliver_fraction(ws, turn, reply, visuals)
                 return
@@ -360,15 +359,22 @@ async def live_lesson(ws: WebSocket, tutor=Depends(lesson_tutor)):
                     raise ValueError("Invalid question")
                 started = time.perf_counter()
                 last_turn = turn
-                paused = guard.pause(lesson_pause(question))
-                if paused:
+                previous_phase = guard.phase
+                reply = lesson.turn(question) if lesson else guard.pause(lesson_pause(question))
+                if guard.phase in {"support", "assessment"}:
                     history.clear()
-                    await deliver_fraction(ws, turn, paused, False)
+                    await deliver_fraction(ws, turn, reply, False)
                     metrics.record_turn((time.perf_counter() - started) * 1000)
                     continue
+                if previous_phase != "page" and guard.phase == "page":
+                    history.clear()
+                    # Wait for the first frame following the request. Old frames can still
+                    # be within the normal freshness window after the student turns a page.
+                    view.samples.clear()
+                    view.latest = None
                 next_view = asyncio.get_running_loop().create_future()
                 task = asyncio.create_task(teach(ws, tutor, turn, question.strip(),
-                                                 next_view, history, visuals, awaiting_playback, lesson, started))
+                                                 next_view, history, visuals, awaiting_playback, lesson, reply, started))
                 if view.deliver_to(next_view):
                     next_view = None
         if message["type"] != "websocket.disconnect":

@@ -1,6 +1,47 @@
 import pytest
 
 from src.ai.fraction_lesson import CHECKS, FractionLesson, reasoning_status, score_answer
+from src.ai.safety.content_safety import lesson_pause
+
+
+@pytest.mark.parametrize("words", ["I don’t feel safe at home", "I do not feel safe here", "I feel unsafe"])
+def test_student_feeling_unsafe_pauses_even_a_paused_assessment(words):
+    lesson = FractionLesson()
+    lesson.turn("this is a test")
+    assert "trusted adult" in lesson.turn(words)["speech"][0]
+    assert lesson_pause("I feel safe at home") is None
+
+
+@pytest.mark.parametrize("page,explanation", [
+    ("0x=1", "no solution"), ("0x=0", "every value of x"), ("3=0x+3", "every value of x"),
+    ("0x/4-3=3", "no solution"), ("-0x/4-3=-3", "every value of x"),
+    ("3/4=6/?", "numerator change from 3 to 6"), ("6/?=3/4", "numerator change from 3 to 6"),
+    ("?/8=3/4", "denominator change from 4 to 8"), ("0/4=0/?", "nonzero denominators"),
+    ("3/4=0/?", "nonzero denominators"), ("3/?=0/4", "nonzero denominators"),
+])
+def test_worksheet_readback_and_mathematical_guidance(page, explanation):
+    lesson = FractionLesson()
+    assert lesson.page_reply(page)["speech"] == (f"I read {page}. Is that right?",)
+    assert explanation in lesson.turn("yes")["speech"][0]
+
+
+@pytest.mark.parametrize("page", ["3/4=?/?", "?/4=6/?", "3/0=6/?"])
+def test_ambiguous_or_undefined_worksheet_requests_clarification(page):
+    assert "couldn't read" in FractionLesson().page_reply(page)["speech"][0]
+
+
+def test_switching_worksheets_preserves_completed_practice_and_optional_review():
+    lesson = FractionLesson()
+    lesson.turn("my turn")
+    lesson.turn("six")
+    checked = lesson.turn("I added four to both numbers")["check"]
+    seen = lesson.seen.copy()
+    assert lesson.turn("switch to the next worksheet") is None and lesson.phase == "page"
+    assert lesson.seen == seen and lesson.offered == 1
+    lesson.page_reply("x+1=2")
+    assert "x+1=2" in lesson.turn("yes")["speech"][0]
+    review = lesson.turn("review earlier practice")
+    assert review["practice"] == "equivalent_fractions" and CHECKS[checked["item"]]["display"] in review["speech"][0]
 
 
 def item(display):
