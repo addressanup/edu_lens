@@ -9,14 +9,14 @@ export type Status = Counts & {
   registered: boolean; registering: boolean; available: boolean; deviceName: string; display: boolean;
   camera: boolean; mic: boolean; outputs: { id: string; name: string }[];
   output: string; visuals: boolean; tutorName: string; phase: 'off' | 'connecting' | 'armed' | 'starting' | 'live';
-  report: Report | null; earlier: Report[]; recordOpen: boolean; recordConnected: boolean; pendingChanges: number; profile: Profile | null; issue: string;
+  report: Report | null; selectedReport: Report | null; hasEarlier: boolean; historyDates: number[]; recordOpen: boolean; recordConnected: boolean; pendingChanges: number; profile: Profile | null; issue: string;
 };
 
 declare class GlassesModule extends NativeModule<{
   onChange: () => void;
   onRegistrationError: (event: { message: string }) => void;
 }> {
-  getStatus(): Promise<Status>;
+  getStatus(browseHistory: boolean, selectedDate: number | null): Promise<Status>;
   deleteReport(started: number): Promise<void>;
   openRecord(key: string): Promise<void>;
   closeRecord(): Promise<void>;

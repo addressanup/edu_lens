@@ -1,6 +1,6 @@
 import pytest
 
-from src.ai.fraction_lesson import CHECKS, reasoning_status, score_answer
+from src.ai.fraction_lesson import CHECKS, FractionLesson, reasoning_status, score_answer
 
 
 def item(display):
@@ -36,6 +36,15 @@ def test_score_answer_in_context(display, answer, expected):
     ("3/4 = ?/8", "Four goes into eight twice, so three times two is seven", "misconception"),
     ("3/4 = ?/8", "I divided eight by four to get two, then divided three by two", "misconception"),
     ("2x - 5 = 9", "I added five to both sides to get fourteen then cut it in half", "valid"),
+    ("2x - 5 = 9", "I added five to both sides to get sixteen then cut it in half", "misconception"),
+    ("2x - 5 = 9", "I added five to both sides to get something then cut it in half", "guessed_or_unclear"),
+    ("2x - 5 = 9", "I added five to both sides then halved it to get eight", "misconception"),
+    ("3x + 2 = 17", "I subtracted two from both sides to get fifteen then divided by three to get five", "valid"),
+    ("3x + 2 = 17", "I subtracted two from both sides to get fourteen then divided by three", "misconception"),
+    ("3x + 2 = 17", "I subtracted two from both sides", "guessed_or_unclear"),
+    ("3/4 = ?/8", "I doubled both, three plus three is six and four plus four is eight", "valid"),
+    ("3/4 = ?/8", "I doubled both, three plus three is six and four plus four is nine", "misconception"),
+    ("3/4 = ?/8", "I added four to both, three plus four is seven and four plus four is eight", "misconception"),
     ("2x - 5 = 9", "I added five because nine plus five is fourteen, then halved it", "valid"),
     ("3x + 2 = 17", "I subtracted two then cut it in half", "misconception"),
     ("3x + 2 = 17", "Three times five is fifteen plus two is seventeen", "valid"),
@@ -47,3 +56,36 @@ def test_score_answer_in_context(display, answer, expected):
 ])
 def test_reasoning_matches_the_practice_item(display, reason, expected):
     assert reasoning_status(reason, item(display)) == expected
+
+
+@pytest.mark.parametrize("result,reason", [("matched", "valid"), ("revisit", "misconception")])
+def test_confirmed_worksheet_precedes_optional_earlier_practice(result, reason):
+    old = {"item": 0, "result": result, "reasoningStatus": reason, "started": 1}
+    lesson = FractionLesson([old])
+    lesson.page_reply("2x+3=11")
+    guide = lesson.turn("yes")
+    assert "2x+3=11" in guide["speech"][0] and guide["practice"] == "equations"
+    current = lesson.turn("my turn")["check"]
+    assert CHECKS[current["item"]]["skill"] == "two_step" and "elapsedDays" not in current
+    lesson.turn("five")
+    finished = lesson.turn("I subtracted two then divided by three")
+    assert "review earlier practice" in finished["speech"][-1]
+    earlier = lesson.turn("review earlier practice")
+    assert earlier["practice"] == "equivalent_fractions"
+    if result == "matched":
+        assert earlier["check"]["elapsedDays"] > 3
+        lesson.turn("end the check")
+        assert lesson.turn("explain again")["practice"] == "equivalent_fractions"
+    else:
+        assert earlier["guided"] and "3/4" in earlier["speech"][0]
+
+
+def test_student_can_clarify_a_method_without_losing_the_scored_answer():
+    lesson = FractionLesson()
+    lesson.turn("my turn")
+    lesson.turn("six")
+    unclear = lesson.turn("I moved them around")
+    assert "restate" in unclear["speech"][0] and unclear["check"]["result"] == "matched"
+    clarified = lesson.turn("I doubled both numbers")
+    assert clarified["check"] == {"item": 0, "result": "matched", "reasoningStatus": "valid"}
+    assert lesson.turn("try another")["check"]["result"] == "asked"

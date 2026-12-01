@@ -67,8 +67,9 @@ internal data class LessonReport(val started: Long, val seconds: Long, val quest
 }
 
 internal fun priorAttempts(context: Context, record: SharedPreferences?): JSONArray {
-  val reports = if (record == null) listOfNotNull(LessonReport.read(settings(context)))
-    else LearningRecord.reports(record).filterNot { LearningRecord.flagged(record, it.started) }
+  val reports = if (record == null) sequenceOf(LessonReport.read(settings(context))).filterNotNull()
+    else LearningRecord.index(record).dates.asSequence().filterNot { LearningRecord.flagged(record, it) }
+      .mapNotNull { LearningRecord.report(record, it) }
   val history = JSONArray()
   for (report in reports) for (attempt in report.attempts.asReversed()) {
     if (attempt.result == "asked") continue

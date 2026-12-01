@@ -56,13 +56,13 @@ internal class WearableLesson(
   private var phrases: Channel<String>? = null
   private var state = LessonStatus("connecting")
   private var turn = 0
+  private var lastCheckTurn = 0
   private var openingQuestion: String? = null
   private var previous = ""
   private var turnTopic: String? = null
   private var lastTopic: String? = null
   private var turnGuided = false
   private var guided = false
-  private var turnCheck: FractionCheck? = null
   private val attempts = mutableListOf<FractionCheck>()
   private var modelHidden = false
   private var playing = ""
@@ -193,7 +193,6 @@ internal class WearableLesson(
     invalidateTurn()
     previous = ""
     turnGuided = false
-    turnCheck = null
     val id = turn
     val queue = Channel<String>(5)
     phrases = queue
@@ -206,11 +205,6 @@ internal class WearableLesson(
         previous = heard.joinToString(" ")
         turnTopic?.let { lastTopic = it }
         guided = guided || turnGuided
-        turnCheck?.let { check ->
-          if (check.result == "asked" || attempts.lastOrNull()?.item != check.item) attempts.add(check)
-          else attempts[attempts.lastIndex] = check
-          lastTopic = turnTopic ?: lastTopic ?: "equivalent_fractions"
-        }
         link?.heard(id)
         publish(state.copy(answers = state.answers + 1))
       }
@@ -225,7 +219,8 @@ internal class WearableLesson(
     var problem = ""
     try {
       coroutineScope {
-        val wire = LessonLink(endpoint, canShow, lastAttempts(), stage, goal)
+        val history = withContext(Dispatchers.IO) { lastAttempts() }
+        val wire = LessonLink(endpoint, canShow, history, stage, goal)
         link = wire
         try {
           val hello = withTimeout(10000) { wire.events.receive() }
@@ -288,13 +283,24 @@ internal class WearableLesson(
   }
 
   private suspend fun handle(event: JSONObject) {
-    if (event.optInt("id", -1) != turn) return
-    when (event.optString("type")) {
+    val id = event.optInt("id", -1)
+    val type = event.optString("type")
+    val topic = event.optString("practice").takeIf { it in practiceTopics }
+    // A completed score can arrive just after speech interrupts this turn's playback.
+    if ((type == "say" || type == "done") && id > lastCheckTurn && id <= turn) {
+      FractionCheck.read(event.optJSONObject("check"))?.let { check ->
+        if (check.result == "asked" || attempts.lastOrNull()?.item != check.item) attempts.add(check)
+        else attempts[attempts.lastIndex] = check
+        lastTopic = topic ?: lastTopic ?: "equivalent_fractions"
+        lastCheckTurn = id
+      }
+    }
+    if (id != turn) return
+    when (type) {
       "say" -> phrases?.send(event.getString("text"))
       "done" -> {
-        turnTopic = event.optString("practice").takeIf { it in practiceTopics }
+        turnTopic = topic
         turnGuided = event.optBoolean("guided")
-        turnCheck = FractionCheck.read(event.optJSONObject("check"))
         phrases?.close()
       }
       "notice" -> { phrases?.cancel(); phrases = null; announce(event.getString("text")) }

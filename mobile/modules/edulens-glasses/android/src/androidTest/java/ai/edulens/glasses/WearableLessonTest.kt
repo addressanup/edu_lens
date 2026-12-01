@@ -43,7 +43,7 @@ class LessonTestActivity : Activity()
 internal class TestLessonService : LessonService() {
   companion object {
     val spoken = CopyOnWriteArrayList<String>()
-    @Volatile var holdNextAnswer = false
+    @Volatile var holdPhrase: String? = null
     @Volatile var interrupted = false
     lateinit var endpoint: String
   }
@@ -51,8 +51,8 @@ internal class TestLessonService : LessonService() {
   override fun speakerFor(address: String) = object : LessonVoice {
     override suspend fun say(text: String) {
       spoken += text
-      if (text == EXPLANATION && holdNextAnswer) {
-        holdNextAnswer = false
+      if (text == holdPhrase) {
+        holdPhrase = null
         try { awaitCancellation() } finally { interrupted = true }
       }
     }
@@ -123,7 +123,7 @@ class WearableLessonTest {
     kit.permissions.set(Permission.MICROPHONE, PermissionStatus.Granted)
     val spoken = TestLessonService.spoken
     spoken.clear()
-    TestLessonService.holdNextAnswer = false
+    TestLessonService.holdPhrase = null
     TestLessonService.interrupted = false
     val commands = CopyOnWriteArrayList<String>()
     val states = CopyOnWriteArrayList<LessonStatus>()
@@ -159,7 +159,9 @@ class WearableLessonTest {
               question == "i doubled both numbers" -> { done.put("check", JSONObject("""{"item":0,"result":"matched","reasoningStatus":"valid"}""")); "Your answer matched." }
               else -> EXPLANATION
             }
-            socket.send(JSONObject().put("type","say").put("text",phrase).put("id",id).toString())
+            val say = JSONObject().put("type","say").put("text",phrase).put("id",id)
+            done.optJSONObject("check")?.let { say.put("check", it).put("practice", "equivalent_fractions") }
+            socket.send(say.toString())
             socket.send(done.toString())
           }
         }
@@ -266,9 +268,9 @@ class WearableLessonTest {
       device.services.speech.simulateTranscription("Repeat that", isFinal = true, confidence = 1f)
       waitFor("spoken repeat") { spoken.count { it.startsWith(GUIDED) } >= 2 }
       if (!expectDisplay) {
-        TestLessonService.holdNextAnswer = true
+        TestLessonService.holdPhrase = EXPLANATION
         device.services.speech.simulateTranscription("Explain the next step", isFinal = true, confidence = 1f)
-        waitFor("reply in progress") { !TestLessonService.holdNextAnswer }
+        waitFor("reply in progress") { TestLessonService.holdPhrase == null }
         device.services.speech.simulateTranscription("both halves gives four equal pieces", isFinal = true, confidence = 1f)
         delay(100)
         Assert.assertFalse(TestLessonService.interrupted)
@@ -278,10 +280,13 @@ class WearableLessonTest {
         device.services.speech.simulateTranscription("Why is that the next step?", isFinal = true, confidence = 1f)
         waitFor("interruption and follow-up") { TestLessonService.interrupted && states.last().answers == 3 }
       }
+      val interruptScore = !expectDisplay && external == null
       for (utterance in listOf("My turn", "Give me a hint", "Six eighths", "I doubled both numbers")) {
         val before = states.last().answers
+        val hold = interruptScore && utterance == "I doubled both numbers"
+        if (hold) TestLessonService.holdPhrase = "Your answer matched."
         device.services.speech.simulateTranscription(utterance, isFinal = true, confidence = 1f)
-        waitFor(utterance) { states.last().answers == before + 1 }
+        waitFor(utterance) { if (hold) TestLessonService.holdPhrase == null else states.last().answers == before + 1 }
         if (utterance == "My turn" && preview != null) {
           waitFor("visual cleared during independent practice") {
             val rendered = CompletableDeferred<String>()
@@ -294,7 +299,7 @@ class WearableLessonTest {
       waitFor("end and report") { prefs.contains("report") && states.last().phase == "armed" }
       val report = JSONObject(prefs.getString("report", null)!!)
       Assert.assertEquals(if (expectDisplay) 6 else 8, report.getInt("questions"))
-      Assert.assertEquals(if (expectDisplay) 6 else 7, report.getInt("answers"))
+      Assert.assertEquals(if (expectDisplay) 6 else if (interruptScore) 6 else 7, report.getInt("answers"))
       Assert.assertEquals(if (expectDisplay) 1 else 0, report.getInt("cues"))
       Assert.assertEquals("equivalent_fractions", report.getString("practice"))
       Assert.assertTrue(report.getBoolean("guided"))

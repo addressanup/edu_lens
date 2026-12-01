@@ -4,6 +4,8 @@ import json
 import re
 import time
 from contextlib import aclosing
+from fractions import Fraction
+from operator import add, mul, sub, truediv
 from pathlib import Path
 
 from src.ai.safety.content_safety import lesson_pause
@@ -121,11 +123,25 @@ def score_answer(question, check):
     return int(amount[1]) == check["answer"]
 
 
-def _scale_reasoning(words, check):
-    if re.search(r"\b(?:add(?:ed)?|plus|subtract(?:ed)?|only the (?:top|bottom))\b", words):
-        return "misconception"
+_NUMBER = r"-?\d+(?:\.\d+)?"
+_OPERATIONS = {"plus": add, "minus": sub, "times": mul, "divided by": truediv}
+_CLAIM = re.compile(rf"(?<![\w.])({_NUMBER}) (plus|minus|times|divided by) ({_NUMBER}) "
+                    rf"(?:is|equals|makes) ({_NUMBER})\b")
+_DECLINES = re.compile(r"\b(?:guess\w*|skip|pass|no idea|don.t know|do not know)\b")
+
+
+def _scale_reasoning(words, check, claims):
     factor = check["factor"]
     first, second = map(int, re.findall(r"\d+", check["display"].split("=")[0]))
+    # Adding each number to itself demonstrates doubling. Adding one fixed amount to both does not.
+    doubled = set()
+    for claim in claims:
+        left, operator, right, _ = claim.groups()
+        if operator == "plus" and Fraction(left) == Fraction(right):
+            doubled.add(Fraction(left))
+            words = words.replace(claim[0], " ")
+    if re.search(r"\b(?:add(?:ed)?|plus|subtract(?:ed)?|only the (?:top|bottom))\b", words):
+        return "misconception"
     # A division used to find the factor has different operands from the multiplication.
     division = re.search(r"\bdivid(?:e|ed) (\d+) by (\d+)(?: to get (\d+(?:\.\d+)?))?\b", words)
     goes_into = re.search(r"\b(\d+) goes into (\d+) (twice|thrice|\d+(?:\.\d+)?)(?: times)?\b", words)
@@ -157,6 +173,8 @@ def _scale_reasoning(words, check):
     named_factor = {"double": 2, "triple": 3, "quadruple": 4}.get(scale[0].removesuffix("d")) if scale else None
     if (named_factor and named_factor != factor) or (multiplier and float(multiplier[1]) != factor):
         return "misconception"
+    if {first, second} <= doubled:
+        return "valid" if factor == 2 else "misconception"
     invariant = re.search(r"\b(?:same|common) (?:factor|number|multiplier)\b", words)
     return "valid" if (both or pair) and scale and (named_factor or multiplier or invariant) else "guessed_or_unclear"
 
@@ -177,6 +195,18 @@ def _matches_substitution(words, check):
     return re.search(rf"(?<![\d.-])\b{expression} (?:is|equals) {rhs}\b(?!\.\d)", words)
 
 
+def _stated_result_error(words, expected):
+    result = re.match(
+        rf"\s*(?:(?:(?:to|from|on) )?(?:both sides|each side) )?"
+        rf"(?:to get|and got|to make)\b(?: ({_NUMBER})\b)?", words)
+    if result:
+        if result[1] is None:
+            return "guessed_or_unclear"
+        if Fraction(result[1]) != expected:
+            return "misconception"
+    return None
+
+
 def reasoning_status(question, check):
     words = numbers(question.lower()).replace("’", "'")
     words = re.sub(r"\b(\d+) and (?:a|1) half\b", r"\1.5", words)
@@ -185,23 +215,41 @@ def reasoning_status(question, check):
     words = " ".join(words.split())
     if re.search(r"\b(?:not|never|didn.t) (?:double|triple|multiply|divide|add|subtract)", words):
         return "guessed_or_unclear"
-    if re.search(r"\b(?:guess\w*|skip|pass|no idea|don.t know|do not know)\b", words):
+    if _DECLINES.search(words):
         return "guessed_or_unclear"
+    words = re.sub(r"\bnegative (?=\d)", "-", words)
+    # A result can also start the next claim ("3 times 5 is 15 plus 2 is 17").
+    claims = []
+    offset = 0
+    while claim := _CLAIM.search(words, offset):
+        left, operation, right, result = claim.groups()
+        if operation == "divided by" and Fraction(right) == 0:
+            return "misconception"
+        if _OPERATIONS[operation](Fraction(left), Fraction(right)) != Fraction(result):
+            return "misconception"
+        claims.append(claim)
+        offset = claim.start(4)
     if check["skill"] in {"fractions", "ratio", "algebraic"}:
-        return _scale_reasoning(words, check)
+        return _scale_reasoning(words, check, claims)
     if _matches_substitution(words, check):
         return "valid"
     operation = {"add": r"add(?:ed)?", "subtract": r"subtract(?:ed)?", "divide": r"divid(?:e|ed)(?: both sides)? by"}
     inverse = re.search(rf"\b{operation[check['inverse']]} {check['operand']}\b", words)
     if inverse:
         divisor = check.get("divisor")
+        following = words[inverse.end():]
+        if error := _stated_result_error(following, check["answer"] * (divisor or 1)):
+            return error
         if not divisor:
             return "valid"
         division = rf"divid(?:e|ed)(?: (?:both sides|it))? by {divisor}"
         if divisor == 2:
             division += r"|cut (?:it|that|both sides) in half|halv(?:e|ed) (?:it|that|both sides)"
-        if re.search(rf"\b(?:{division})\b", words[inverse.end():]):
-            return "valid"
+        second = re.search(rf"\b(?:{division})\b", following)
+        if second:
+            return _stated_result_error(following[second.end():], check["answer"]) or "valid"
+        if not re.search(r"\b(?:divid\w*|halv\w*|half|multipl\w*)\b", following):
+            return "guessed_or_unclear"
     if re.search(r"\b(?:added|divided|subtracted|multiplied|\d+ (?:times|plus|minus) \d+ (?:is|equals) -?\d+)\b", words):
         return "misconception"
     return "guessed_or_unclear"
@@ -220,6 +268,7 @@ class FractionLesson:
         self.elapsed = None
         self.plan = None
         self.prior = None
+        self.deferred_practice = None
         # Mobile sends newest reports first and newest attempts first within each report.
         latest = {}
         self.seen = {}
@@ -334,7 +383,7 @@ class FractionLesson:
         if paused:
             return paused
         words = " ".join(re.findall(r"[a-z0-9]+", question.lower()))
-        if words in {"end the check", "back to the explanation", "leave practice"} and self.phase in {"attempt", "reason"}:
+        if words in {"end the check", "back to the explanation", "leave practice"} and self.phase in {"attempt", "reason", "clarify"}:
             self.phase = "guided"
             self.elapsed = None
             return self.reply("The independent check has ended. Say “explain again” for help.")
@@ -346,13 +395,22 @@ class FractionLesson:
             self.result = "matched" if score else "revisit"
             self.phase = "reason"
             return self.check_reply("How did you work it out? You can also say “skip”.")
-        if self.phase == "reason":
+        if self.phase == "clarify" and words in {"try another", "my turn", "review earlier practice", "check what i remember"}:
+            self.phase, self.plan, self.elapsed = "finished", "review", None
+            self.prior = {"reasoningStatus": "guessed_or_unclear"}
+        if self.phase in {"reason", "clarify"}:
             if "?" in question or any(w in words.split() for w in ("hint", "help", "repeat", "model", "replay", "explain")):
                 return self.reply("Tell me how you worked it out on your own, or say “skip”.")
             reason = reasoning_status(question, CHECKS[self.item])
+            if self.phase == "reason" and reason == "guessed_or_unclear" and not _DECLINES.search(question.lower()):
+                self.phase = "clarify"
+                return self.check_reply("Could you restate the calculation you used? You can also say “skip”.", reasoning=reason)
             self.phase = "finished"
             feedback = "Your answer and method matched." if self.result == "matched" and reason == "valid" else "Let's review the method before moving on."
-            reply = self.check_reply(feedback, "Say “try another” or “end lesson”.", reasoning=reason)
+            options = "Say “try another” or “end lesson”."
+            if self.deferred_practice:
+                options = "Say “try another”, “review earlier practice”, or “end lesson”."
+            reply = self.check_reply(feedback, options, reasoning=reason)
             if reason == "misconception":
                 if self.skill in {"linear", "two_step"}:
                     gap = "inverse_operation"
@@ -366,7 +424,21 @@ class FractionLesson:
                 self.prior = reply["check"]
             self.elapsed = None
             return reply
-        if words in {"my turn", "try another", "check what i remember", "check my fractions", "independent practice"}:
+        if self.deferred_practice and words in {"review earlier practice", "check what i remember"}:
+            self.item, self.plan, self.prior, self.elapsed = self.deferred_practice
+            self.deferred_practice = None
+            self.skill = CHECKS[self.item]["skill"]
+            self.page = EXAMPLES[self.skill]
+            return self.next_check()
+        practice_commands = {"my turn", "try another", "check what i remember", "check my fractions", "independent practice"}
+        confirmed = words in {"yes", "yes please", "yes it is", "yes that s right", "that s right", "correct", "right"}
+        if self.phase == "confirm" and (confirmed or words in practice_commands):
+            if self.plan:
+                self.deferred_practice = self.item, self.plan, self.prior, self.elapsed
+                self.plan = self.elapsed = None
+            if confirmed:
+                return self.explain()
+        if words in practice_commands:
             return self.next_check()
         if words in {"use the example", "start the example", "ratio example", "equation example", "algebraic fraction example"}:
             self.skill = {"ratio example": "ratio", "equation example": "two_step",
@@ -374,8 +446,6 @@ class FractionLesson:
             self.page, self.phase = EXAMPLES[self.skill], "confirm"
             return self.reply(f"The example is {self.page}. Shall we try it?")
         if self.phase == "confirm":
-            if words in {"yes", "yes please", "yes it is", "yes that s right", "that s right", "correct", "right"}:
-                return self.next_check() if self.plan == "retention" else self.explain()
             self.phase = "page"
             return self.reply("Show me the question you mean, then ask again. Or say “use the example”.")
         if self.phase in {"guided", "finished"} and words in {"explain again", "show the model", "replay the model", "show the bar"}:

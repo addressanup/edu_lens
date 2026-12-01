@@ -50,7 +50,7 @@ class PhoneStandActivity : Activity() {
     send = Button(this).apply { text = "Send"; isEnabled = false; setOnClickListener { ask(query.text.toString()) } }
     listen = Button(this).apply { text = "Speak"; isEnabled = false; setOnClickListener { startListening() } }
     listOf(status, query, send, listen, Button(this).apply {
-      text = "End lesson"; setOnClickListener { finish() }
+      text = "End lesson"; setOnClickListener { endLesson() }
     }).forEach(layout::addView)
     setContentView(layout)
     val profile = record?.let { LearningRecord.profile(it) }
@@ -67,7 +67,8 @@ class PhoneStandActivity : Activity() {
     })
     scope.launch {
       try {
-        val link = LessonLink("ws://127.0.0.1:8000/api/v1/glasses/live", false, priorAttempts(this@PhoneStandActivity, record),
+        val history = withContext(Dispatchers.IO) { priorAttempts(this@PhoneStandActivity, record) }
+        val link = LessonLink("ws://127.0.0.1:8000/api/v1/glasses/live", false, history,
           profile?.optString("stage"), profile?.optString("goal"), "phone_stand")
         wire = link
         check(withTimeout(10000) { link.events.receive() }.optString("type") == "ready")
@@ -111,7 +112,11 @@ class PhoneStandActivity : Activity() {
 
   private fun ask(input: String) {
     val words = input.trim().take(1000)
-    if (!active || words.isEmpty()) return
+    if (closing || !active || words.isEmpty()) return
+    if (Regex("""end\s+(?:the\s+)?lesson[.!?]*""", RegexOption.IGNORE_CASE).matches(words)) {
+      endLesson()
+      return
+    }
     voice?.stop()
     recognizer?.cancel()
     query.text.clear()
@@ -143,6 +148,10 @@ class PhoneStandActivity : Activity() {
   private fun stopWithMessage(message: String) {
     if (closing) return
     Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    endLesson()
+  }
+
+  private fun endLesson() {
     closeLesson()
     finish()
   }

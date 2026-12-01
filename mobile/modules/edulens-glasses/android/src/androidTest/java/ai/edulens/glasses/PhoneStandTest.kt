@@ -74,8 +74,12 @@ class PhoneStandTest {
       turn("my turn", "five sixths")
       turn("fifteen", "How did you work it out?")
       turn("I tripled both numbers", "Your answer and method matched.")
+      turn("This is a quiz", "pause tutoring")
+      ui { field.setText("End the lesson."); send.performClick() }
+      waitFor { activity.isDestroyed && !preview.holder.surface.isValid }
+      assertEquals(2, LearningRecord.reports(journal).size)
     } finally {
-      ui { activity.finish() }
+      ui { if (!activity.isFinishing) activity.finish() }
     }
     withTimeout(10000) { while (LearningRecord.reports(journal).size < 2) delay(50) }
     LearningRecord.refresh(ctx)
@@ -87,7 +91,7 @@ class PhoneStandTest {
     assertEquals(7, latest.check?.elapsedDays)
     assertEquals("matched", latest.check?.result)
     assertEquals("valid", latest.check?.reasoningStatus)
-    assertEquals(3, latest.questions)
+    assertEquals(4, latest.questions)
     LearningRecord.close(ctx)
   }
 }

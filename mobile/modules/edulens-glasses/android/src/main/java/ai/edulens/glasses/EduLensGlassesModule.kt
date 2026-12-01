@@ -60,7 +60,7 @@ class EduLensGlassesModule : Module() {
       saveReport = registerForActivityResult(SaveReport())
     }
     OnCreate { scope.launch { LearningRecord.updates.collect { sendEvent("onChange") } } }
-    AsyncFunction("getStatus") Coroutine { ->
+    AsyncFunction("getStatus") Coroutine { browseHistory: Boolean, selectedDate: Double? ->
       withContext(Dispatchers.Main.immediate) {
         val nearby = android.os.Build.VERSION.SDK_INT < 31 ||
           context.checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) == android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -71,7 +71,20 @@ class EduLensGlassesModule : Module() {
         val paired = id != null && prefs.getString("device", null) == id.identifier
         val state = LessonService.current.value
         val record = LearningRecord.selected(context)
-        val history = record?.let { LearningRecord.reports(it) } ?: listOfNotNull(LessonReport.read(prefs))
+        val reports = withContext(Dispatchers.IO) {
+          val index = record?.let(LearningRecord::index)
+          val dates = index?.dates.orEmpty()
+          val latest = if (record == null) LessonReport.read(prefs) else dates.firstOrNull()?.let { LearningRecord.report(record, it) }
+          val selected = if (record != null && selectedDate != null && selectedDate.toLong() != latest?.started)
+            LearningRecord.report(record, selectedDate.toLong()) else null
+          mapOf(
+            "report" to latest?.let { reportView(it, record) },
+            "selectedReport" to selected?.let { reportView(it, record) },
+            "hasEarlier" to (dates.size > 1),
+            "historyDates" to if (browseHistory) dates else emptyList<Long>(),
+            "pendingChanges" to (index?.pending ?: 0),
+          )
+        }
         mapOf(
           "registered" to registered, "available" to (id != null),
           "deviceName" to id?.let { Wearables.devicesMetadata[it]?.value?.name }.orEmpty(),
@@ -88,10 +101,7 @@ class EduLensGlassesModule : Module() {
             listOf("stage", "goal", "language", "support").associateWith { profile.getString(it) }
           },
           "recordOpen" to (record != null), "recordConnected" to LearningRecord.signedIn(),
-          "pendingChanges" to (record?.let { LearningRecord.pending(it) } ?: 0),
-          "report" to history.firstOrNull()?.let { reportView(it, record) },
-          "earlier" to history.drop(1).map { reportView(it, record) },
-        )
+        ) + reports
       }
     }
     AsyncFunction("openRecord") Coroutine { key: String ->
@@ -121,8 +131,8 @@ class EduLensGlassesModule : Module() {
     }
     AsyncFunction("exportReport") Coroutine { started: Double ->
       val record = LearningRecord.selected(context)
-      val history = record?.let { LearningRecord.reports(it) } ?: listOfNotNull(LessonReport.read(settings(context)))
-      val report = history.firstOrNull { it.started == started.toLong() } ?: return@Coroutine
+      val report = (if (record != null) LearningRecord.report(record, started.toLong())
+        else LessonReport.read(settings(context))?.takeIf { it.started == started.toLong() }) ?: return@Coroutine
       val data = org.json.JSONObject(reportView(report, record)).put("kind", "EduLens home practice")
       val filename = "edulens-home-practice-${report.started}.json"
       val uri = saveReport.launch(filename) ?: return@Coroutine

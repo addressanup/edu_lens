@@ -39,21 +39,37 @@ internal object LearningRecord {
   fun selected(ctx: Context) = settings(ctx).getString(SELECTED, null)?.let { journal(ctx, it) }
   fun signedIn() = activeKey != null
 
-  fun reports(prefs: SharedPreferences) = prefs.all.entries.asSequence().filter { it.key.startsWith("entry:") }
-    .mapNotNull { (it.value as? String)?.let(LessonReport::parse) }.sortedByDescending { it.started }.toList()
-  fun pending(prefs: SharedPreferences) = prefs.all.keys.count { it.startsWith("pending:") }
+  data class JournalIndex(val dates: List<Long>, val pending: Int)
+  private var indexedJournal: SharedPreferences? = null
+  private var cachedIndex = JournalIndex(emptyList(), 0)
+
+  @Synchronized fun index(prefs: SharedPreferences): JournalIndex {
+    if (indexedJournal !== prefs) {
+      val keys = prefs.all.keys
+      val dates = keys.filter { it.startsWith("entry:") }.mapNotNull { it.substringAfter(':').toLongOrNull() }.sortedDescending()
+      cachedIndex = JournalIndex(dates, keys.count { it.startsWith("pending:") })
+      indexedJournal = prefs
+    }
+    return cachedIndex
+  }
+  fun report(prefs: SharedPreferences, stamp: Long) = prefs.getString("entry:$stamp", null)?.let(LessonReport::parse)
+  fun reports(prefs: SharedPreferences) = index(prefs).dates.mapNotNull { report(prefs, it) }
+  fun pending(prefs: SharedPreferences) = index(prefs).pending
   fun pending(prefs: SharedPreferences, stamp: Long) = prefs.contains("pending:$stamp")
   fun flagged(prefs: SharedPreferences, stamp: Long) = prefs.getBoolean("flag:$stamp", false)
 
   @Synchronized fun save(prefs: SharedPreferences, report: LessonReport) {
+    indexedJournal = null
     prefs.edit().putString("entry:${report.started}", report.json().toString())
       .putString("pending:${report.started}", "save").apply()
   }
   @Synchronized fun flag(prefs: SharedPreferences, stamp: Long) {
+    indexedJournal = null
     if (prefs.contains("entry:$stamp"))
       prefs.edit().putBoolean("flag:$stamp", true).putString("pending:$stamp", "flag").apply()
   }
   @Synchronized fun delete(prefs: SharedPreferences, stamp: Long) {
+    indexedJournal = null
     if (prefs.contains("entry:$stamp"))
       prefs.edit().remove("entry:$stamp").remove("flag:$stamp").putString("pending:$stamp", "remove").apply()
   }
@@ -92,7 +108,7 @@ internal object LearningRecord {
   private suspend fun sync(prefs: SharedPreferences, key: String, desired: JSONObject? = null) = withContext(Dispatchers.IO) {
     var profileChange = desired
     do {
-      val snapshot = prefs.all
+      val snapshot = if (pending(prefs) > 0) prefs.all else emptyMap<String, Any?>()
       val changes = snapshot.entries.filter { it.key.startsWith("pending:") }.take(100)
       val entries = JSONArray()
       val removed = JSONArray()
@@ -106,7 +122,8 @@ internal object LearningRecord {
         }
       }
       val body = JSONObject().put("entries", entries).put("removed", removed).put("flagged", flagged).put("profile", profileChange)
-      val request = Request.Builder().url(URL).header("Authorization", "Bearer $key")
+      val cursor = prefs.getLong("cursor", -1)
+      val request = Request.Builder().url(if (cursor < 0) URL else "$URL?since=$cursor").header("Authorization", "Bearer $key")
         .post(body.toString().toRequestBody("application/json".toMediaType())).build()
       val response = try {
         client.newCall(request).execute().use { reply ->
@@ -116,6 +133,7 @@ internal object LearningRecord {
       } catch (e: IOException) { throw IllegalStateException("Cannot reach the record server. This phone keeps its pending work.", e) }
       synchronized(this@LearningRecord) {
         val updates = prefs.edit()
+        if (response.has("cursor")) updates.putLong("cursor", response.getLong("cursor")) else updates.remove("cursor")
         updates.putString("profile", response.optJSONObject("profile")?.toString())
         val acknowledging = changes.filter { prefs.getString(it.key, null) == it.value }.mapTo(mutableSetOf()) { it.key }
         acknowledging.forEach { updates.remove(it) }
@@ -133,6 +151,7 @@ internal object LearningRecord {
           val stamp = gone.getLong(i)
           updates.remove("entry:$stamp").remove("flag:$stamp").remove("pending:$stamp")
         }
+        if (acknowledging.isNotEmpty() || saved.length() > 0 || gone.length() > 0) indexedJournal = null
         check(updates.commit()) { "Unable to save the restored record on this phone." }
       }
       if (profileChange != null && !response.optBoolean("profileAccepted")) {

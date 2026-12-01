@@ -163,7 +163,11 @@ def lesson_event(line: str, visuals: bool):
 async def deliver_fraction(ws, turn, reply, visuals):
     speech = reply["speech"]
     for index, sentence in enumerate(speech):
-        await ws.send_json({"type": "say", "id": turn, "text": sentence})
+        event = {"type": "say", "id": turn, "text": sentence}
+        if index == 0 and reply["check"] is not None:
+            # Playback can be interrupted immediately. Deliver the local score before speech starts.
+            event.update(check=reply["check"], practice=reply["practice"])
+        await ws.send_json(event)
         if index == 0 and visuals and reply["visual"]:
             await ws.send_json({"type": "visual", "id": turn, "title": "One half equals two quarters",
                                 "equivalentBars": True, "lines": ["1/2 = 2/4"]})

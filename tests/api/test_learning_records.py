@@ -1,5 +1,6 @@
 import hashlib
 import secrets
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -76,3 +77,49 @@ def test_access_schema_retries_and_concurrent_writes(record_service, monkeypatch
     assert [e["started"] for e in send(phone(), key).json()["entries"]] == [3, 2, 1]
     monkeypatch.delenv("EDULENS_RECORD_KEY_HASHES")
     assert send(phone(), key).status_code == 503
+
+
+def test_incremental_sync_preserves_offline_edits_retries_and_deletions(record_service):
+    phone, (key, sibling), _ = record_service
+    client = phone()
+
+    def delta(cursor, **changes):
+        reply = client.post(URL, params={"since": cursor}, headers={"Authorization": "Bearer " + key}, json=changes)
+        reply.raise_for_status()
+        return reply.json()
+
+    initial = send(client, key, entries=[report(20), report(30)]).json()
+    cursor = initial["cursor"]
+    send(client, sibling, entries=[report(100)])
+    assert delta(cursor)["entries"] == [] and delta(cursor)["cursor"] == cursor
+
+    # Another phone changes old reports. An offline upload can have an earlier start time.
+    send(client, key, removed=[20], flagged=[30])
+    saved = delta(cursor, entries=[report(10)])
+    assert [row["started"] for row in saved["entries"]] == [30, 10]
+    assert saved["flagged"] == [30] and saved["removed"] == [20]
+    assert delta(cursor, entries=[report(10)]) == saved
+
+    current = saved["cursor"]
+    stale = delta(current, entries=[report(20)], flagged=[30], removed=[20])
+    assert stale["cursor"] == current and stale["removed"] == [20] and stale["flagged"] == [30]
+    fresh = delta(current)
+    assert fresh["entries"] == fresh["removed"] == fresh["flagged"] == []
+    assert delta(current + 100)["entries"] == send(client, key).json()["entries"]
+
+
+def test_incremental_sync_upgrades_existing_records(record_service):
+    phone, (key, _), directory = record_service
+    owner = hashlib.sha256(key.encode()).hexdigest()
+    with sqlite3.connect(directory / "learning.sqlite3") as db:
+        db.execute("CREATE TABLE practice(owner TEXT, started INTEGER, entry TEXT, flagged INTEGER DEFAULT 0,"
+                   " PRIMARY KEY(owner, started))")
+        db.execute("INSERT INTO practice VALUES(?,1,NULL,0)", (owner,))
+        db.execute("INSERT INTO practice VALUES(?,2,?,1)", (owner, '{"started":2}'))
+    client = phone()
+    restored = send(client, key).json()
+    assert restored["entries"] == [{"started": 2}] and restored["flagged"] == [2] and restored["removed"] == [1]
+    updated = client.post(URL, params={"since": restored["cursor"]}, headers={"Authorization": "Bearer " + key},
+                          json={"entries": [report(3)]}).json()
+    assert [row["started"] for row in updated["entries"]] == [3]
+    assert updated["cursor"] > restored["cursor"] and updated["removed"] == []

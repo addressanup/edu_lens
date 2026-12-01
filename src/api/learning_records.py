@@ -9,7 +9,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, Header, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.ai.attempts import RecordedCheck, Stamp
@@ -58,7 +58,8 @@ class Changes(BaseModel):
 
 
 @router.post("/sync")
-def sync(changes: Changes, request: Request, authorization: str = Header(default="")):
+def sync(changes: Changes, request: Request, authorization: str = Header(default=""),
+         since: Annotated[int | None, Query(ge=0, lt=2**63)] = None):
     if not local_native(request):
         raise HTTPException(403, "Use the paired development connection.")
     filename = os.environ.get("EDULENS_RECORD_DB")
@@ -75,11 +76,18 @@ def sync(changes: Changes, request: Request, authorization: str = Header(default
         fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
         os.close(fd)
         with closing(sqlite3.connect(path, timeout=5)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
             db.execute("""CREATE TABLE IF NOT EXISTS practice (
                 owner TEXT NOT NULL, started INTEGER NOT NULL, entry TEXT, flagged INTEGER NOT NULL DEFAULT 0,
+                changed INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (owner, started))""")
+            if "changed" not in {col[1] for col in db.execute("PRAGMA table_info(practice)")}:
+                db.execute("ALTER TABLE practice ADD COLUMN changed INTEGER NOT NULL DEFAULT 0")
+            db.execute("CREATE INDEX IF NOT EXISTS practice_changes ON practice(owner, changed)")
             db.execute("CREATE TABLE IF NOT EXISTS preferences (owner TEXT PRIMARY KEY, revision INTEGER, data TEXT)")
-            db.execute("BEGIN IMMEDIATE")
+            version_query = "SELECT COALESCE(MAX(changed), 0) FROM practice WHERE owner=?"
+            previous = db.execute(version_query, (owner,)).fetchone()[0]
+            version = previous + 1
             saved_profile = db.execute("SELECT revision, data FROM preferences WHERE owner=?", (owner,)).fetchone()
             revision, profile = (saved_profile[0], json.loads(saved_profile[1])) if saved_profile else (0, None)
             accepted = False
@@ -89,19 +97,32 @@ def sync(changes: Changes, request: Request, authorization: str = Header(default
                 db.execute("INSERT OR REPLACE INTO preferences VALUES(?,?,?)", (owner, revision, json.dumps(profile)))
                 accepted = True
             for entry in changes.entries:
-                db.execute("INSERT OR IGNORE INTO practice(owner, started, entry) VALUES (?,?,?)",
-                           (owner, entry.started, entry.model_dump_json(exclude_none=True)))
+                db.execute("INSERT OR IGNORE INTO practice(owner, started, entry, changed) VALUES (?,?,?,?)",
+                           (owner, entry.started, entry.model_dump_json(exclude_none=True), version))
             for stamp in changes.flagged:
-                db.execute("UPDATE practice SET flagged=1 WHERE owner=? AND started=? AND entry IS NOT NULL", (owner, stamp))
+                db.execute("UPDATE practice SET flagged=1, changed=? WHERE owner=? AND started=? AND entry IS NOT NULL AND flagged=0",
+                           (version, owner, stamp))
             for stamp in changes.removed:
                 # Keep only a deletion marker so an offline device cannot re-upload an erased report.
-                db.execute("""INSERT INTO practice(owner, started) VALUES (?,?)
-                           ON CONFLICT(owner, started) DO UPDATE SET entry=NULL, flagged=0""", (owner, stamp))
-            rows = db.execute("SELECT started, entry, flagged FROM practice WHERE owner=? ORDER BY started DESC",
-                              (owner,)).fetchall()
+                db.execute("""INSERT INTO practice(owner, started, changed) VALUES (?,?,?)
+                           ON CONFLICT(owner, started) DO UPDATE SET entry=NULL, flagged=0, changed=excluded.changed
+                           WHERE practice.entry IS NOT NULL""", (owner, stamp, version))
+            cursor = db.execute(version_query, (owner,)).fetchone()[0]
+            select = "SELECT started, entry, flagged FROM practice WHERE owner=?"
+            query, params = select, [owner]
+            if since is not None and since <= previous:
+                query += " AND changed>?"
+                params.append(since)
+                # A retried or stale upload must still receive the authoritative row, including a deletion.
+                touched = {e.started for e in changes.entries} | set(changes.flagged) | set(changes.removed)
+                if touched:
+                    placeholders = ",".join("?" for _ in touched)
+                    query += f" UNION {select} AND started IN ({placeholders})"
+                    params.extend([owner, *touched])
+            rows = db.execute(query + " ORDER BY started DESC", params).fetchall()
     except (OSError, sqlite3.Error) as error:
         raise HTTPException(503, "The learner record could not be saved. Try again.") from error
-    return {"profile": profile, "profileAccepted": accepted,
+    return {"profile": profile, "profileAccepted": accepted, "cursor": cursor,
             "entries": [json.loads(entry) for _, entry, _ in rows if entry is not None],
             "removed": [stamp for stamp, entry, _ in rows if entry is None],
             "flagged": [stamp for stamp, entry, flag in rows if entry is not None and flag]}

@@ -20,11 +20,11 @@ Start the local tutor with `make serve` on the computer. Set the computer’s `O
 ## Two ways to try the same worksheet
 
 - **Glasses.** Pair the glasses in Meta AI, enable the Speech capability for the integration and grant glasses camera and microphone permission. In the companion, select the glasses audio output and enable hands-free mode. An offline English Android voice plays the tutor. Say “EduLens, read the problem” to start and “end lesson” to stop.
-- **Phone stand.** Place the rear camera above the worksheet. Choose **Start phone-stand lesson** and allow camera access. The phone sends one JPEG per second while the lesson is visible. Tap **Speak** on devices with on-device English speech recognition (Android 12+), or type the same question. Responses appear on screen and can play through an installed offline English voice. **End lesson** or leaving the activity closes the camera.
+- **Phone stand.** Place the rear camera above the worksheet. Choose **Start phone-stand lesson** and allow camera access. The phone sends one JPEG per second while the lesson is visible. Tap **Speak** on devices with on-device English speech recognition (Android 12+), or type the same question. Responses appear on screen and can play through an installed offline English voice. Tap **End lesson**, type or say “end lesson”, or leave the activity to close the camera and save the report.
 
 For an A/B rehearsal, use the same fictional worksheet and spoken request with each setup. Use separate fresh learner keys to compare first attempts or one shared key to test transfer across devices. Each report labels its source. The glasses send HEVC video and the phone sends JPEG frames. Both use the same local lesson logic, page reader and record service.
 
-Confirm the readback before asking for guidance. For a built-in problem say “use the example”, “ratio example”, “algebraic fraction example” or “equation example”. Say “my turn” for a fresh question. The tutor asks for your reasoning after recording your answer. Say “end the check” to leave independent practice.
+Confirm the readback before asking for guidance. The tutor stays with the confirmed worksheet. After an independent question, it offers “review earlier practice” if a previous lesson is due for review. For a built-in problem say “use the example”, “ratio example”, “algebraic fraction example” or “equation example”. Say “my turn” for a fresh question. The tutor asks for your reasoning after recording your answer. Say “end the check” to leave independent practice.
 
 ## Private learner records
 
@@ -34,7 +34,7 @@ Create a private directory and set `EDULENS_RECORD_DB` to a SQLite filename insi
 python3 -c 'import hashlib,secrets; k=secrets.token_urlsafe(32); print(k, hashlib.sha256(k.encode()).hexdigest(), sep="\n")'
 ```
 
-The phone saves each structured report before syncing. The bearer key stays in memory. Re-enter it after restarting the app to sync pending changes. Family corrections, deletion and export are available from the existing report. Reports contain item IDs, scores, reasoning categories, counts, source and timestamps. A newly selected device restores confirmed reports with the same key.
+The phone saves each structured report before syncing. The bearer key stays in memory. Re-enter it after restarting the app to sync pending changes. Family corrections, deletion and export are available from the existing report. Reports contain item IDs, scores, reasoning categories, counts, source and timestamps. A new device restores confirmed reports with the same key. Later syncs fetch changed reports, family flags and deletions. Open **Browse lesson history** to select an older report.
 
 During page reading and guided follow-up, the server sends recognized words and up to three recent worksheet images to the model. Independent practice stays local. The device and server handle these images in memory. Use an adult and fictional pages for hardware rehearsals.
 

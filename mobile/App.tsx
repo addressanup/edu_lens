@@ -6,7 +6,7 @@ import { glasses, type Counts, type Status, type Profile } from './src/glasses';
 
 const initial: Status = { registered: false, registering: false, available: false, deviceName: '', display: false,
   camera: false, mic: false, outputs: [], output: '', visuals: true, tutorName: 'EduLens', phase: 'off',
-  questions: 0, answers: 0, cues: 0, report: null, earlier: [], recordOpen: false, recordConnected: false, pendingChanges: 0, profile: null, issue: '' };
+  questions: 0, answers: 0, cues: 0, report: null, selectedReport: null, hasEarlier: false, historyDates: [], recordOpen: false, recordConnected: false, pendingChanges: 0, profile: null, issue: '' };
 const phases = { off: 'Hands-free mode off', connecting: 'Connecting to glasses', armed: 'Ready for your question',
   starting: 'Opening the lesson', live: 'Lesson live' };
 
@@ -51,9 +51,9 @@ function Companion() {
   const refresh = useCallback(async () => {
     if (!glasses) return;
     const v = ++revision.current;
-    const result = await glasses.getStatus();
+    const result = await glasses.getStatus(browseHistory, selectedReport);
     if (mounted.current && revision.current === v) setState(result);
-  }, []);
+  }, [browseHistory, selectedReport]);
   useEffect(() => {
     mounted.current = true;
     const update = () => { void refresh().catch(() => { if (mounted.current) setError('Check the connection in Meta AI.'); }); };
@@ -79,8 +79,7 @@ function Companion() {
   const nameInvalid = !tutorName.trim() || invalidName === tutorName;
   const audioReady = state.outputs.some(output => output.id === state.output);
   const ready = state.available && state.camera && state.mic && audioReady;
-  const records = state.report ? [state.report, ...state.earlier] : [];
-  const report = records.find(r => r.started === selectedReport) ?? state.report;
+  const report = state.selectedReport?.started === selectedReport ? state.selectedReport : state.report;
   const attempts = report?.attempts ?? (report?.check ? [report.check] : []);
   const profile = draftProfile ?? state.profile ?? startingProfile;
   const editProfile = (field: keyof Profile, value: string) => setDraftProfile({ ...profile, [field]: value });
@@ -185,10 +184,10 @@ function Companion() {
               { text: 'Delete', style: 'destructive', onPress: () => void perform(() => glasses!.deleteReport(report.started)) },
             ])}><Text style={styles.deleteText}>Delete report</Text></Pressable>
         </View>}
-        {records.length > 1 && <View style={styles.nameField}>
+        {state.hasEarlier && <View style={styles.nameField}>
           <Button quiet label={browseHistory ? 'Close lesson history' : 'Browse lesson history'} action={() => setBrowseHistory(!browseHistory)} />
-          {browseHistory && records.map(r => <Button key={r.started} quiet label={new Date(r.started).toLocaleString()} disabled={r.started === report?.started}
-            action={() => { setSelectedReport(r.started); setBrowseHistory(false); }} />)}
+          {browseHistory && state.historyDates.map(date => <Button key={date} quiet label={new Date(date).toLocaleString()} disabled={date === report?.started}
+            action={() => { setSelectedReport(date); setBrowseHistory(false); }} />)}
         </View>}
         {!active && <View style={styles.nameField}>
           <Button quiet label={recordPanel ? 'Close record settings' : 'Learner record'} action={() => setRecordPanel(!recordPanel)} />
@@ -200,7 +199,7 @@ function Companion() {
               <TextInput accessibilityLabel="Learner key" placeholder="Learner key" placeholderTextColor="#9AA9BF" style={styles.nameInput}
                 value={key} secureTextEntry autoCapitalize="none" autoCorrect={false} importantForAutofill="no" maxLength={128} onChangeText={setKey} />
               <Button label="Open and restore record" disabled={busy || !key.trim()} action={() => void perform(async () => {
-                await glasses!.openRecord(key); setKey(''); setDraftProfile(null); setSelectedReport(null);
+                await glasses!.openRecord(key); setKey(''); setDraftProfile(null); setSelectedReport(null); setBrowseHistory(false);
               })} />
             </>}
             {state.recordConnected && <>
@@ -217,7 +216,7 @@ function Companion() {
                 <Button quiet label="Edit learner preferences" action={() => setDraftProfile(profile)} /></>}
             </>}
             {state.recordOpen && <Button quiet label="Close learner record" disabled={busy} action={() => void perform(async () => {
-              await glasses!.closeRecord(); setKey(''); setDraftProfile(null); setSelectedReport(null);
+              await glasses!.closeRecord(); setKey(''); setDraftProfile(null); setSelectedReport(null); setBrowseHistory(false);
             })} />}
           </>}
         </View>}

@@ -263,7 +263,10 @@ def test_fraction_pilot_confirms_page_and_keeps_independent_work_off_provider(ap
             assert CHECKS[0]["question"] in replies[0]["text"] and "six" not in replies[0]["text"].lower()
         assert exchange(ws, 9, "six eighths")[-1]["check"]["result"] == "matched"
         assert "skip" in exchange(ws, 10, "Can I have a hint?")[0]["text"]
-        assert exchange(ws, 11, "I doubled both numbers")[-1]["check"]["reasoningStatus"] == "valid"
+        feedback = exchange(ws, 11, "I doubled both numbers")
+        assert feedback[0]["type"] == "say" and feedback[0]["check"] == feedback[-1]["check"]
+        assert feedback[0]["practice"] == feedback[-1]["practice"] == "equivalent_fractions"
+        assert feedback[0]["check"]["reasoningStatus"] == "valid"
         assert len(provider.calls) == 1
         ws.send_bytes(VIDEO)
         exchange(ws, 12, "What was the next step?")
