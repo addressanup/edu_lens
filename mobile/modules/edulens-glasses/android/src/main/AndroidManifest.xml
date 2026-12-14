@@ -10,7 +10,7 @@
   <application>
     <meta-data android:name="com.meta.wearable.mwdat.ANALYTICS_OPT_OUT" android:value="true" />
     <meta-data android:name="com.meta.wearable.mwdat.CRASH_REPORTING_OPT_OUT" android:value="true" />
-    <activity android:name="ai.edulens.glasses.PhoneStandActivity" android:exported="false" android:screenOrientation="portrait" />
+    <activity android:name="ai.edulens.glasses.PhoneStandActivity" android:exported="false" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden" android:windowSoftInputMode="adjustResize" />
     <service android:name="ai.edulens.glasses.LessonService" android:exported="false" android:foregroundServiceType="connectedDevice" />
   </application>
 </manifest>

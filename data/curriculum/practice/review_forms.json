@@ -1,0 +1,7 @@
+{
+  "fractions": {"equivalent fractions by scaling": [0, 1, 2, 3, 4]},
+  "ratio": {"mixing parts": [5], "price per item": [6], "map distance": [7]},
+  "linear": {"undo addition or subtraction": [8, 10], "undo multiplication": [9]},
+  "two_step": {"undo a constant then a coefficient": [11, 12]},
+  "algebraic": {"scale a coefficient and denominator": [13, 14]}
+}

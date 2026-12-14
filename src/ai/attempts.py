@@ -3,7 +3,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from src.ai.fraction_lesson import CHECKS
+from src.ai.catalog import CHECKS
 
 Stamp = Annotated[int, Field(strict=True, gt=0, lt=2**53)]
 Reason = Literal["valid", "misconception", "guessed_or_unclear"]
@@ -26,3 +26,5 @@ class RecordedCheck(Attempt):
     # Older records only tracked whether someone spoke. It is never evidence of understanding.
     responded: bool | None = None
     elapsedDays: int | None = Field(default=None, ge=0, le=100000)
+    # Snapshot of the comparison made when the question was offered. Never infer it from elapsed time.
+    comparison: Literal["similar", "different"] | None = None

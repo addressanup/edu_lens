@@ -5,15 +5,16 @@ from contextlib import aclosing
 import pytest
 from websockets.asyncio.server import serve
 
-from src.ai.realtime_lesson import LLMMessage
+from src.ai.guidance import TEACH, LLMMessage
 from src.ai.realtime_lesson import MODEL, RealtimeLesson
-from src.api.glasses import TEACH
 
 
-def test_glasses_configuration_is_independent_of_browser_tutor(monkeypatch):
+def test_health_tracks_the_live_tutor_configuration(monkeypatch):
     from fastapi.testclient import TestClient
+
     from src.api import main
 
+    monkeypatch.delenv("EDULENS_REALTIME_MODEL", raising=False)
     monkeypatch.setenv("OPENAI_API_KEY", "fixture")
     client = TestClient(main.app)
     health = client.get("/health").json()
@@ -24,7 +25,8 @@ def test_glasses_configuration_is_independent_of_browser_tutor(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_two_questions_share_a_connection_with_only_selected_images_and_heard_history():
+async def test_two_questions_share_a_connection_with_only_selected_images_and_heard_history(monkeypatch):
+    monkeypatch.delenv("EDULENS_REALTIME_MODEL", raising=False)
     requests = []
     connections = []
 

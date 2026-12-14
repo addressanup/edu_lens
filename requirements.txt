@@ -1,7 +1,8 @@
+-c constraints.txt
 av>=14,<18
 fastapi>=0.115
 pillow>=10
 pydantic>=2.5
 python-dotenv>=1
 uvicorn>=0.24
-websockets>=14
+websockets>=15

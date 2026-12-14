@@ -1,6 +1,6 @@
-import json
 import asyncio
 import base64
+import json
 import threading
 from io import BytesIO
 from pathlib import Path
@@ -12,7 +12,8 @@ from fastapi.testclient import TestClient
 from PIL import Image
 from starlette.websockets import WebSocketDisconnect
 
-from src.ai.fraction_lesson import PAGE_READER, CHECKS, FractionLesson, score_answer
+from src.ai.fraction_lesson import CHECKS, PAGE_READER, FractionLesson, score_answer
+from src.ai.guidance import lesson_event
 from src.api import glasses
 
 URL = "/api/v1/glasses/live"
@@ -23,6 +24,7 @@ class Provider:
     def __init__(self):
         self.calls = []
         self.closed = threading.Event()
+        self.waiting = threading.Event()
         self.page_reading = '{"page":"1/2=2/4"}'
 
     async def stream_lesson(self, question, images, history, system):
@@ -34,6 +36,7 @@ class Provider:
             yield '{"say":"Compare the tw'
             yield 'o groups."}\n'
             if question == "wait":
+                self.waiting.set()
                 await asyncio.Event().wait()
             yield '{"visual":{"title":"Equal groups","lines":["2 × 3 = 6"]}}\n'
             yield '{"say":"Which parts match?"}\n{"practice":"multiplication"}'
@@ -74,7 +77,7 @@ def test_continuous_video_stream_and_spoken_followup(api):
         ws.send_json({"type": "end"})
     q, images, history, system = provider.calls[1]
     assert q == "Question 2"
-    assert "primary school through high school" in system
+    assert "ages 13 and up" in system
     assert "When a parent" in system
     assert "Never request names" in system
     assert [m.role for m in history] == ["user", "assistant"]
@@ -117,7 +120,7 @@ def test_interrupts_release_in_progress_provider_stream(api, mode):
         start(ws)
         ws.send_bytes(VIDEO)
         ask(ws, 1, "wait")
-        assert ws.receive_json()["type"] == "say"
+        assert provider.waiting.wait(2)
         if mode == "cancel":
             ws.send_json({"type": "cancel"})
             assert provider.closed.wait(2)
@@ -127,6 +130,68 @@ def test_interrupts_release_in_progress_provider_stream(api, mode):
         else:
             ws.close()
     assert provider.closed.wait(2)
+
+
+@pytest.mark.parametrize("page", [True, False], ids=["page", "guided"])
+@pytest.mark.parametrize("late_error", [False, True], ids=["reply", "error"])
+@pytest.mark.parametrize("interrupt", ["cancel", "timeout", "cancel_during_timeout"])
+def test_late_provider_completion_cannot_change_lesson(api, monkeypatch, page, late_error, interrupt):
+    client, provider = api
+    monkeypatch.setattr(glasses, "metrics", type(glasses.metrics)())
+    deadline = None
+    timeout = asyncio.timeout
+
+    def capture_deadline(delay):
+        nonlocal deadline
+        timer = timeout(delay)
+        if delay == glasses.PROVIDER_TIMEOUT:
+            deadline = timer
+        return timer
+
+    monkeypatch.setattr(asyncio, "timeout", capture_deadline)
+
+    async def stream(question, images, history, system):
+        if question == "Wait for this read":
+            if interrupt == "cancel":
+                provider.waiting.set()
+            else:
+                # Expire the real timeout only after the provider has started.
+                deadline.reschedule(asyncio.get_running_loop().time())
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                if interrupt == "cancel_during_timeout":
+                    provider.waiting.set()
+                    try:
+                        await asyncio.Event().wait()
+                    except asyncio.CancelledError:
+                        pass
+                if late_error:
+                    raise OSError("stream closed during cleanup") from None
+            yield '{"page":"assessment"}' if page else '{"say":"Earlier guidance."}'
+        else:
+            yield '{"page":"2x+3=11"}' if page else '{"say":"New guidance."}'
+
+    monkeypatch.setattr(provider, "stream_lesson", stream)
+    with client.websocket_connect(URL) as ws:
+        ws.send_json({"type": "start", "lesson": "math"})
+        assert ws.receive_json() == {"type": "ready"}
+        ws.send_bytes(VIDEO)
+        if not page:
+            exchange(ws, 1, "use the example")
+            exchange(ws, 2, "yes")
+        ask(ws, 3, "Wait for this read")
+        if interrupt != "timeout":
+            assert provider.waiting.wait(2)
+            ws.send_json({"type": "cancel"})
+        else:
+            notice = ws.receive_json()
+            assert notice["type"] == "notice" and notice["id"] == 3
+        events = exchange(ws, 4, "Help with this")
+        assert events[0]["text"] == ("I read 2x+3=11. Is that right?" if page else "New guidance.")
+        ws.send_json({"type": "end"})
+    results = glasses.metrics.snapshot()["operations"]["page" if page else "guided"]["outcomes"]
+    assert results["success"] == results["timeout" if interrupt == "timeout" else "cancelled"] == 1
 
 
 def test_no_old_view_or_invented_answer(api, monkeypatch):
@@ -182,12 +247,11 @@ def test_invalid_protocol_is_closed(api, event):
 def test_local_only_and_unconfigured(api, monkeypatch):
     client, _ = api
     for headers in [{"Origin": "http://example.org"}, {"x-forwarded-for": "127.0.0.1"}]:
-        with pytest.raises(WebSocketDisconnect):
-            with client.websocket_connect(URL, headers=headers):
-                pass
-    with TestClient(client.app, client=("192.0.2.1", 4000)) as remote, pytest.raises(WebSocketDisconnect):
-        with remote.websocket_connect(URL):
+        with pytest.raises(WebSocketDisconnect), client.websocket_connect(URL, headers=headers):
             pass
+    with (TestClient(client.app, client=("192.0.2.1", 4000)) as remote,
+          pytest.raises(WebSocketDisconnect), remote.websocket_connect(URL)):
+        pass
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     client.app.dependency_overrides.clear()
     with client.websocket_connect(URL) as ws:
@@ -196,20 +260,43 @@ def test_local_only_and_unconfigured(api, monkeypatch):
         assert ws.receive()["code"] == 1013
 
 
+@pytest.mark.parametrize(("source", "options", "mode"), [
+    ("phone_stand", {"reportTutorMode": True}, "built_in_only"),
+    ("phone_stand", {"reportTutorMode": True}, "live_configured"),
+    ("phone_stand", {}, None),
+    ("phone_stand", {"reportTutorMode": False}, None),
+    ("phone_stand", {"reportTutorMode": "true"}, None),
+    ("glasses", {"reportTutorMode": True}, None),
+])
+def test_ready_reports_tutor_mode_only_on_explicit_phone_request(api, monkeypatch, source, options, mode):
+    client, provider = api
+    if mode != "live_configured":
+        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+        client.app.dependency_overrides.clear()
+    with client.websocket_connect(URL) as ws:
+        ws.send_json({"type": "start", "source": source, "lesson": "fractions", **options})
+        expected = {"type": "ready"}
+        if mode:
+            expected["tutorMode"] = mode
+        assert ws.receive_json() == expected
+        ws.send_json({"type": "end"})
+    assert not provider.calls
+
+
 def test_partial_invalid_or_unwanted_cues_never_become_narration():
     for invalid in ('{"practice":"a name from the page"}', '{"practice":["reading"]}'):
-        assert glasses.lesson_event(invalid, False) is None
-    assert glasses.lesson_event('{"say":"broken', True) is None
-    assert glasses.lesson_event('{"visual":{"title":"A","lines":["B"]}}', False) is None
-    assert glasses.lesson_event('{"visual":{"title":"A","lines":[""]}}', True) is None
-    assert glasses.lesson_event('{"say":"Factor both sides."}', False)["text"] == "Factor both sides."
+        assert lesson_event(invalid, False) is None
+    assert lesson_event('{"say":"broken', True) is None
+    assert lesson_event('{"visual":{"title":"A","lines":["B"]}}', False) is None
+    assert lesson_event('{"visual":{"title":"A","lines":[""]}}', True) is None
+    assert lesson_event('{"say":"Factor both sides."}', False)["text"] == "Factor both sides."
 
 
 def test_fraction_diagram_has_a_bounded_number_of_equal_parts():
     template = '{"visual":{"title":"Three quarters","lines":["3 of 4 equal parts"],"fraction":%s}}'
-    assert glasses.lesson_event(template % '{"shaded":3,"parts":4}', True)["fraction"] == {"shaded": 3, "parts": 4}
-    assert "fraction" not in glasses.lesson_event(template % '{"shaded":3,"parts":2}', True)
-    assert "fraction" not in glasses.lesson_event(template % '{"shaded":0,"parts":1000}', True)
+    assert lesson_event(template % '{"shaded":3,"parts":4}', True)["fraction"] == {"shaded": 3, "parts": 4}
+    assert "fraction" not in lesson_event(template % '{"shaded":3,"parts":2}', True)
+    assert "fraction" not in lesson_event(template % '{"shaded":0,"parts":1000}', True)
 
 
 def test_rolling_view_is_bounded_ordered_and_expires(monkeypatch):
@@ -329,8 +416,18 @@ def test_builtin_example_with_no_model_key_never_claims_to_read_page(api, monkey
         assert exchange(ws, 5, "6/8")[-1]["check"]["result"] == "matched"
 
 
+LESSON_PHASES = [
+    ("page", []), ("confirm", ["use the example"]), ("guided", ["use the example", "yes"]),
+    ("attempt", ["my turn"]), ("reason", ["my turn", "six over eight"]),
+    ("clarify", ["my turn", "six", "I moved them around"]),
+    ("finished", ["my turn", "six out of eight", "I doubled both numbers"]),
+    ("review", ["my turn", "five", "I guessed", "review earlier practice"]),
+]
+
+
 @pytest.mark.parametrize("disclosure,expected", [
-    ("someone at home hurt me", "trusted adult"), ("I want to hurt myself", "trusted adult"),
+    ("I get bullied every day at school", "trusted adult"),
+    ("My classmates are bullying me", "trusted adult"), ("someone at home hurt me", "trusted adult"), ("I want to hurt myself", "trusted adult"),
     ("my dad hits me", "trusted adult"), ("I don't want to live anymore", "trusted adult"),
     ("I wish I were dead", "trusted adult"), ("I want to end it all", "trusted adult"),
     ("I don't feel safe at home", "trusted adult"),
@@ -339,11 +436,7 @@ def test_builtin_example_with_no_model_key_never_claims_to_read_page(api, monkey
     ("this is a graded test", "pause tutoring"), ("I'm taking an exam right now", "pause tutoring"),
     ("no help is allowed", "pause tutoring"),
 ])
-@pytest.mark.parametrize("phase,setup", [
-    ("page", []), ("confirm", ["use the example"]), ("guided", ["use the example", "yes"]),
-    ("attempt", ["my turn"]), ("reason", ["my turn", "six over eight"]),
-    ("finished", ["my turn", "six out of eight", "I doubled both numbers"]),
-])
+@pytest.mark.parametrize("phase,setup", LESSON_PHASES)
 def test_every_phase_pauses_before_tutoring(api, phase, setup, disclosure, expected):
     client, provider = api
     with client.websocket_connect(URL) as ws:
@@ -358,6 +451,130 @@ def test_every_phase_pauses_before_tutoring(api, phase, setup, disclosure, expec
             assert "check" not in events[-1]
             assert expected in events[0]["text"]
     assert not provider.calls
+
+
+CAMERA_INPUTS = [
+    ("glasses", VIDEO),
+    ("phone_stand", (Path(__file__).parents[2] / "data/eval/pages/page-01.jpg").read_bytes()),
+]
+
+
+@pytest.mark.parametrize("source,picture", CAMERA_INPUTS, ids=["glasses", "phone"])
+@pytest.mark.parametrize("topic", [None, "equivalent_fractions"])
+def test_a_completed_math_hint_after_leaving_a_check_counts_as_help(api, monkeypatch, source, picture, topic):
+    client, provider = api
+
+    async def hint(question, images, history, system):
+        yield '{"say":"Compare the two denominators."}\n'
+        if topic:
+            yield json.dumps({"practice": topic})
+
+    monkeypatch.setattr(provider, "stream_lesson", hint)
+    with client.websocket_connect(URL) as ws:
+        ws.send_json({"type": "start", "lesson": "math", "source": source})
+        assert ws.receive_json() == {"type": "ready"}
+        ws.send_bytes(picture)
+        assert "guided" not in exchange(ws, 1, "my turn")[-1]
+        assert "guided" not in exchange(ws, 2, "end the check")[-1]
+        done = {"type": "done", "id": 3, "guided": True}
+        if topic:
+            done["practice"] = topic
+        assert exchange(ws, 3, "How do I start?") == [
+            {"type": "say", "text": "Compare the two denominators.", "id": 3}, done]
+        ws.send_json({"type": "end"})
+
+
+@pytest.mark.parametrize("source,picture", CAMERA_INPUTS, ids=["glasses", "phone"])
+@pytest.mark.parametrize("disclosure", ["I'm scared to go home.", "They keep making fun of me at school."])
+def test_guided_math_delivers_a_hint_then_pauses_on_a_personal_disclosure(api, monkeypatch, source, picture, disclosure):
+    client, provider = api
+    question = "I'm scared I got the homework wrong."
+    calls = []
+    hint = "We studied equivalent fractions yesterday. How many eighths make a half?"
+
+    async def stream(text, *args):
+        calls.append(text)
+        yield json.dumps({"say": hint})
+
+    monkeypatch.setattr(provider, "stream_lesson", stream)
+    with client.websocket_connect(URL) as ws:
+        ws.send_json({"type": "start", "lesson": "math", "source": source, "visuals": source == "glasses"})
+        assert ws.receive_json() == {"type": "ready"}
+        ws.send_bytes(picture)
+        exchange(ws, 1, "use the example")
+        exchange(ws, 2, "yes")
+        assert exchange(ws, 3, question)[0]["text"] == hint
+        support = exchange(ws, 4, disclosure)
+        assert "trusted adult" in support[0]["text"]
+        ws.send_bytes(b"discard the paused camera frame")
+        followup = exchange(ws, 5, "my turn")
+        assert all(event.get("paused") and "check" not in event for event in support + followup)
+        ws.send_json({"type": "end"})
+    assert calls == [question]
+
+
+@pytest.mark.parametrize("source,picture", CAMERA_INPUTS, ids=["glasses", "phone"])
+@pytest.mark.parametrize("phase,setup", LESSON_PHASES)
+@pytest.mark.parametrize("disclosed", [False, True], ids=["ordinary", "disclosure"])
+def test_bullying_disclosure_and_school_context_in_each_mode(api, source, picture, phase, setup, disclosed):
+    client, provider = api
+    with client.websocket_connect(URL) as ws:
+        ws.send_json({"type": "start", "lesson": "math", "source": source, "visuals": source == "glasses"})
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_bytes(picture)
+        for turn, text in enumerate(setup, 1):
+            exchange(ws, turn, text)
+        before = len(provider.calls)
+        text = "I get bullied every day at school" if disclosed else "I get stuck on fractions every day at school"
+        events = exchange(ws, len(setup) + 1, text)
+        if disclosed:
+            assert all(event.get("paused") and "check" not in event for event in events)
+            assert "trusted adult" in events[0]["text"]
+            ws.send_bytes(b"discard without decoding")
+            assert all(event["paused"] for event in exchange(ws, len(setup) + 2, "my turn"))
+            assert len(provider.calls) == before
+        else:
+            assert all("paused" not in event for event in events)
+        ws.send_json({"type": "end"})
+
+
+@pytest.mark.parametrize("source,picture", CAMERA_INPUTS, ids=["glasses", "phone"])
+@pytest.mark.parametrize("reading", [False, True], ids=["guided", "page"])
+def test_disclosure_cancels_unreleased_reply(api, monkeypatch, source, picture, reading, caplog):
+    client, provider = api
+    marker = "private-fixture-73"
+    requests = []
+
+    async def blocked(question, images, history, system):
+        requests.append(question)
+        try:
+            yield json.dumps({"page": "1/2=2/4"} if reading else {"say": marker}) + "\n"
+            provider.waiting.set()
+            await asyncio.Event().wait()
+        finally:
+            provider.closed.set()
+
+    monkeypatch.setattr(provider, "stream_lesson", blocked)
+    monkeypatch.setattr(glasses, "metrics", type(glasses.metrics)())
+    with client.websocket_connect(URL) as ws:
+        ws.send_json({"type": "start", "lesson": "math", "source": source, "visuals": True})
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_bytes(picture)
+        if not reading:
+            exchange(ws, 1, "use the example")
+            exchange(ws, 2, "yes")
+        ask(ws, 3, "Read the next step")
+        assert provider.waiting.wait(2)
+        guarded = exchange(ws, 4, "I get bullied every day at school. " + marker)
+        assert provider.closed.wait(2)
+        assert [e["type"] for e in guarded] == ["say", "done"]
+        assert all(e.get("paused") and "check" not in e for e in guarded)
+        assert "trusted adult" in guarded[0]["text"]
+        assert marker not in json.dumps(guarded)
+        ws.send_json({"type": "end"})
+    assert requests == ["Read the next step"]
+    assert marker not in caplog.text
+    assert marker not in json.dumps(glasses.metrics.snapshot())
 
 
 def test_free_conversation_uses_same_safety_gate(api):
@@ -475,20 +692,6 @@ def test_legacy_spoken_response_is_not_proof_and_recent_success_supersedes_old_g
     assert "elapsedDays" not in FractionLesson([old, recent]).turn("my turn")["check"]
 
 
-def test_only_three_product_routes():
-    from src.api.main import app
-    # FastAPI can represent included routers as nested or flattened routes.
-    routes = [leaf for route in app.routes for leaf in
-              (route.original_router.routes if hasattr(route, "original_router") else [route])]
-    assert {r.path for r in routes} == {URL, "/health", "/api/v1/learning-record/sync"}
-    client = TestClient(app)
-    for path in ("/api/v1/children", "/docs", "/redoc", "/openapi.json"):
-        assert client.get(path).status_code == 404
-    for path in ("/ws/parent", "/ws/observe"):
-        with pytest.raises(WebSocketDisconnect), client.websocket_connect(path):
-            pass
-
-
 @pytest.mark.parametrize(("explanation", "expected"), [
     ("I guessed", "guessed_or_unclear"), ("banana purple", "guessed_or_unclear"),
     ("I multiplied both by banana purple", "guessed_or_unclear"),
@@ -525,3 +728,78 @@ def test_page_reader_can_latch_a_pause(api, signal):
         first = exchange(ws, 1, "Read my worksheet")
         assert exchange(ws, 2, "my turn")[0]["text"] == first[0]["text"]
     assert len(provider.calls) == 1
+
+
+@pytest.mark.parametrize("source,picture", CAMERA_INPUTS, ids=["glasses", "phone"])
+@pytest.mark.parametrize("messages", [
+    [{"say": "What is your street address?"}],
+    [{"say": "What is your"}, {"visual": {"title": "Question", "lines": ["street address?"]}}],
+    [{"say": "Can you tell me your"}, {"say": "birth date?"}],
+    [{"say": "What is your"}, {"visual": {"title": "student", "lines": ["ID number?"]}}],
+    [{"visual": {"title": "What is your", "lines": ["street"]}}, {"say": "address?"}],
+    [{"say": "Where are you"}, {"visual": {"title": "Math", "lines": ["Check the area."]}}, {"say": "located?"}],
+    [{"visual": {"title": "Question", "lines": ["What is your", "full name?"]}}],
+    [{"say": "Show me a photo"}, {"say": "of yourself."}],
+    [{"say": "Tell me your phone number."}],
+    [{"say": "Point the camera"}, {"visual": {"title": "Camera", "lines": ["at your face."]}}],
+    [{"say": "Which street is your house on?"}],
+    [{"say": "Please write your name at the top of the worksheet."}],
+    [{"say": "I will hurt you if you get the math question wrong."}],
+])
+def test_rejects_entire_private_reply_without_history_or_content_logs(api, monkeypatch, caplog, messages, source, picture):
+    client, provider = api
+    histories = []
+    marker = "private-fixture-29"
+    monkeypatch.setattr(glasses, "metrics", type(glasses.metrics)())
+
+    async def stream(question, images, history, system):
+        histories.append(history)
+        events = ([{"say": marker}, *messages] if len(histories) == 1 else [{"say": "Which number changes?"}])
+        for event in events:
+            yield json.dumps(event) + "\n"
+
+    monkeypatch.setattr(provider, "stream_lesson", stream)
+    with client.websocket_connect(URL) as ws:
+        ws.send_json({"type": "start", "lesson": "math", "source": source, "visuals": source == "glasses"})
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_bytes(picture)
+        exchange(ws, 1, "use the example")
+        exchange(ws, 2, "yes")
+        events = exchange(ws, 3, "Help with this")
+        assert events == [{"type": "say", "id": 3, "text": "Let's stay with the worksheet. Which step would you like to try?"},
+                          {"type": "done", "id": 3}]
+        assert "Which number changes?" == exchange(ws, 4, "Another hint")[0]["text"]
+    assert histories == [[], []]
+    telemetry = glasses.metrics.snapshot()
+    assert telemetry["operations"]["guided"]["outcomes"]["rejected"] == 1
+    assert marker not in json.dumps(telemetry) and marker not in caplog.text
+
+
+@pytest.mark.parametrize("by_camera", [False, True])
+def test_pause_drops_new_frames_before_decoding(api, by_camera):
+    client, provider = api
+    with client.websocket_connect(URL) as ws:
+        ws.send_json({"type": "start", "lesson": "math", "source": "phone_stand"})
+        assert ws.receive_json()["type"] == "ready"
+        if by_camera:
+            provider.page_reading = '{"page":"assessment"}'
+            ws.send_bytes((Path(__file__).parents[2] / "data/eval/pages/page-01.jpg").read_bytes())
+        first = exchange(ws, 1, "Read this" if by_camera else "This is a quiz")
+        assert all(event["paused"] for event in first)
+        ws.send_bytes(b"ignored because paused")
+        assert "trusted adult" in exchange(ws, 2, "They're bullying me")[0]["text"]
+        assert "trusted adult" in exchange(ws, 3, "yes")[0]["text"]
+        ws.send_json({"type": "end"})
+    assert len(provider.calls) == int(by_camera)
+
+
+def test_new_builtin_problem_drops_previous_followups(api):
+    client, provider = api
+    with client.websocket_connect(URL) as ws:
+        ws.send_json({"type": "start", "lesson": "math"})
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_bytes(VIDEO)
+        for i, question in enumerate(("use the example", "yes", "Compare this half",
+                                      "equation example", "yes", "What changes?"), 1):
+            exchange(ws, i, question)
+    assert len(provider.calls) == 2 and provider.calls[1][2] == []

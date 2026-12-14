@@ -1,0 +1,21 @@
+// Keep local compiler paths out of C++ assertions and source locations in the packaged libraries.
+def buildRoots = [
+  (gradle.gradleUserHomeDir): 'gradle-cache',
+  (rootDir.parentFile): 'mobile'
+]
+def pathFlags = buildRoots.collectMany { dir, name ->
+  [dir.absolutePath, dir.canonicalPath].unique().collect { original ->
+    // CMake receives one space-delimited flag string. Preserve a checkout or cache with spaces.
+    def prefix = original.replace(File.separatorChar, '/' as char).replace('"', '\\"')
+    '"-ffile-prefix-map=' + prefix + '=' + name + '"'
+  }
+}
+subprojects { module ->
+  ['com.android.application', 'com.android.library'].each { id ->
+    module.pluginManager.withPlugin(id) {
+      module.androidComponents.finalizeDsl { dsl ->
+        dsl.defaultConfig.externalNativeBuild.cmake.cppFlags.addAll(pathFlags)
+      }
+    }
+  }
+}

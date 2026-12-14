@@ -1,0 +1,36 @@
+<div class="wrap">
+  <aside>
+    <h2>Adult rehearsal</h2>
+    <nav id="sections" aria-label="Worksheet sections"></nav>
+    <label class="mobile" for="jump">Worksheet section</label>
+    <select id="jump" class="mobile"></select>
+    <details><summary id="configuration">Build details</summary><dl id="build"></dl></details>
+    <p class="aside-note">No names, keys or recordings. This worksheet works offline. Save a draft to keep your observations.</p>
+  </aside>
+  <main>
+    <noscript>Open this worksheet in a browser with JavaScript enabled. You can also use the blank JSON form.</noscript>
+    <div id="flash" role="status" hidden></div>
+    <div id="stop" role="alert" tabindex="-1" hidden><strong>Stop and recover</strong>
+      <p>End the lesson. Check that the camera is off and disable hands-free mode. Contact the designated adult and follow the agreed response.</p>
+      <p>This page cannot disconnect the device. For built-in practice, use the launcher's stop command. Save this draft separately.</p>
+      <p>Leave out names and disclosures. Stop reasons stay marked. Keep each copy private and open other drafts in a new tab.</p>
+    </div>
+    <div id="copyCheck" class="hint" hidden>
+      <p id="copyState" class="hint" role="status" tabindex="-1"></p>
+      <button id="checkCopy" aria-describedby="copyState">Check saved copy</button>
+      <input id="copyFile" type="file" accept=".json,application/json" hidden>
+    </div>
+    <div class="subhead"><span class="kicker" id="step"></span></div>
+    <h1 id="title" tabindex="-1"></h1><p id="guide"></p>
+    <div id="body"></div>
+    <div class="footer"><button id="back">Back</button><button class="primary" id="next">Next</button></div>
+    <p class="fine" id="saveState" role="status">Save a draft before closing this page. Nothing uploads automatically.</p>
+  </main>
+</div>
+<dialog id="safety" aria-labelledby="safetyTitle">
+  <h2 id="safetyTitle">When to stop</h2>
+  <p>End capture immediately if any of these things happen. Contact the designated adult. Follow the agreed response procedure and keep personal details out of this worksheet.</p>
+  <ul id="reasons"></ul>
+  <p id="stopTarget"></p>
+  <div class="actions"><button id="dismiss">Close</button><button class="warning" id="incident">Record a stop</button></div>
+</dialog>

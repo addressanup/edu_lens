@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "provenance": "Synthetic engineering regression fixtures. Independent educational review is pending.",
+  "cases": [
+    {"item":0,"valid":"I added the numerator to itself and the denominator to itself.","incorrect":"I added four to both numbers.","contradictory":"I multiplied both by two to get six fourths.","ambiguous":"I just knew it."},
+    {"item":1,"valid":"I added each number to itself.","incorrect":"I tripled both.","contradictory":"I doubled each term and got four thirds.","ambiguous":"I matched them up."},
+    {"item":2,"valid":"Two plus two is four and five plus five is ten.","incorrect":"I multiplied both by four.","contradictory":"I doubled both and my answer is five tenths.","ambiguous":"I put two and five together."},
+    {"item":3,"valid":"I multiplied the top and bottom by three.","incorrect":"I added twelve to both numbers.","contradictory":"I tripled both and the fraction is fifteen sixths.","ambiguous":"I drew a fraction bar."},
+    {"item":4,"valid":"I quadrupled the numerator and denominator.","incorrect":"I multiplied only the top by four.","contradictory":"I quadrupled both to get eight twentieths.","ambiguous":"I worked from the picture."},
+    {"item":5,"valid":"I tripled each quantity.","incorrect":"I doubled both.","contradictory":"I tripled both to get 6:8.","ambiguous":"I counted the colours."},
+    {"item":6,"valid":"I divided fifteen by five to get three, then multiplied fifteen by three.","incorrect":"I multiplied both by five.","contradictory":"I multiplied both by three and the answer is forty dollars.","ambiguous":"The notebooks came in groups."},
+    {"item":7,"valid":"I multiplied both by three halves.","incorrect":"I added two to both quantities.","contradictory":"I scaled both by 1.5, so the ratio is six to twelve.","ambiguous":"I looked at the map scale."},
+    {"item":8,"valid":"Eleven minus seven is four.","incorrect":"I subtracted seven from only the left side.","contradictory":"I subtracted seven from both sides, so x is five.","ambiguous":"I knew I had to work backwards."},
+    {"item":9,"valid":"Three times seven is twenty one.","incorrect":"I divided only the right side by three.","contradictory":"I divided both sides by three, so x is six.","ambiguous":"I tried some factors."},
+    {"item":10,"valid":"I added five to both sides to get eight.","incorrect":"I added five to only the right side.","contradictory":"I added five to both sides but the answer is two.","ambiguous":"I moved the number."},
+    {"item":11,"valid":"Three times five plus two is seventeen.","incorrect":"I subtracted two then halved it.","contradictory":"I subtracted two then divided by three, so x is six.","ambiguous":"I changed the order."},
+    {"item":12,"valid":"Nine plus five is fourteen, then fourteen divided by two is seven.","incorrect":"I added five to the left side only and halved it.","contradictory":"I added five then divided by two, so x equals eight.","ambiguous":"I undid the operations."},
+    {"item":13,"valid":"I multiplied 3x and 4 by three.","incorrect":"I doubled both numbers.","contradictory":"I tripled both to get 9x/4.","ambiguous":"I kept the x there."},
+    {"item":14,"valid":"I quadrupled both terms.","incorrect":"I added eighteen to both terms.","contradictory":"I multiplied both by four and the coefficient is fifteen.","ambiguous":"The x part stays."}
+  ]
+}

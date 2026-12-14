@@ -1,14 +1,13 @@
 """One OpenAI Realtime connection per glasses lesson, shared by successive turns."""
 
-from dataclasses import dataclass
 import json
 import os
 from urllib.parse import urlencode
 
-from src.ai.telemetry import metrics
-
 from websockets.asyncio.client import connect
 from websockets.protocol import State
+
+from src.ai.telemetry import metrics
 
 MODEL = "gpt-realtime-2.1"
 REALTIME_BASE = "wss://api.openai.com/v1/realtime"
@@ -16,12 +15,6 @@ REALTIME_BASE = "wss://api.openai.com/v1/realtime"
 
 def configured_model():
     return os.getenv("EDULENS_REALTIME_MODEL") or MODEL
-
-
-@dataclass(frozen=True)
-class LLMMessage:
-    role: str
-    text: str
 
 
 class RealtimeLesson:
@@ -53,6 +46,7 @@ class RealtimeLesson:
                 self.connection = await connect(
                     self.url, additional_headers={"Authorization": f"Bearer {self.api_key}"},
                     open_timeout=8, close_timeout=1, max_size=512 * 1024,
+                    proxy=None if self.url.startswith("ws://127.0.0.1:") else True,
                 )
             # Only explanations actually heard on the glasses belong in follow-up turns.
             await self.connection.send(json.dumps({"type": "response.create", "response": {

@@ -1,20 +1,19 @@
 package ai.edulens.glasses
 
-import android.Manifest
 import android.app.Activity
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
-import android.speech.*
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
-import android.view.SurfaceView
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import androidx.core.view.WindowCompat
 import android.view.WindowManager
 import android.widget.*
+import androidx.annotation.StringRes
 import kotlinx.coroutines.*
-import java.util.Locale
+import java.util.UUID
 
 class PhoneStandActivity : Activity() {
   private val scope = MainScope()
@@ -23,35 +22,58 @@ class PhoneStandActivity : Activity() {
   private var camera: PhoneStandCamera? = null
   private var voice: TextToSpeech? = null
   private var voiceReady = false
-  private var recognizer: SpeechRecognizer? = null
+  private val speechDevice = AndroidPhoneSpeech(this)
+  private val speech = PhoneSpeech(speechDevice, { status.setText(it) }, { listening ->
+    if (listening) stopVoice()
+    listen.isEnabled = !listening && active && !closing && speechDevice.available()
+  }, ::ask)
   private lateinit var status: TextView
   private lateinit var query: EditText
   private lateinit var send: Button
   private lateinit var listen: Button
   private var turn = 0
-  private var answers = 0
+  private val delivery = ReplyDelivery()
+  private val lessonId = UUID.randomUUID().toString()
   private var active = false
+  private var resumed = false
   private var started = 0L
   private var clock = 0L
   private var guided = false
-  private var topic: String? = null
-  private val attempts = mutableListOf<FractionCheck>()
+  private val scores = LessonScores()
   private val response = mutableListOf<String>()
   private var closing = false
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-    val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 32, 32, 32) }
-    status = TextView(this).apply { text = "Point the rear camera at your worksheet. Connecting…" }
-    val preview = SurfaceView(this).apply { contentDescription = "Live worksheet camera preview" }
-    layout.addView(preview, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
-    query = EditText(this).apply { hint = "Ask a question or enter your answer"; setSingleLine() }
-    send = Button(this).apply { text = "Send"; isEnabled = false; setOnClickListener { ask(query.text.toString()) } }
-    listen = Button(this).apply { text = "Speak"; isEnabled = false; setOnClickListener { startListening() } }
-    listOf(status, query, send, listen, Button(this).apply {
-      text = "End lesson"; setOnClickListener { endLesson() }
-    }).forEach(layout::addView)
+    WindowCompat.setDecorFitsSystemWindows(window, false)
+    val layout = PhoneStandLayout(this)
+    val controls = layout.controls
+    val preview = layout.preview
+    status = TextView(this).apply {
+      setText(R.string.edulens_phone_connecting)
+      accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+    }
+    query = EditText(this).apply {
+      setHint(R.string.edulens_phone_question_hint)
+      setSingleLine()
+      importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+      imeOptions = EditorInfo.IME_ACTION_SEND
+      setOnEditorActionListener { _, action, _ ->
+        if (action == EditorInfo.IME_ACTION_SEND) { ask(text.toString()); true } else false
+      }
+    }
+    send = Button(this).apply { setText(R.string.edulens_phone_send); isEnabled = false; setOnClickListener { ask(query.text.toString()) } }
+    listen = Button(this).apply {
+      setText(R.string.edulens_phone_speak)
+      isEnabled = false
+      setOnClickListener { if (active && !closing) speech.request() }
+    }
+    listOf(status, query, send, listen).forEach(controls::addView)
+    if (!speechDevice.available()) {
+      controls.addView(TextView(this).apply { setText(R.string.edulens_phone_speech_unavailable) })
+    }
+    controls.addView(Button(this).apply { setText(R.string.edulens_phone_end); setOnClickListener { endLesson() } })
     setContentView(layout)
     val profile = record?.let { LearningRecord.profile(it) }
     voice = TextToSpeech(this) { result ->
@@ -63,15 +85,24 @@ class PhoneStandActivity : Activity() {
     voice?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
       override fun onStart(id: String?) {}
       override fun onError(id: String?) {}
-      override fun onDone(id: String?) { runOnUiThread { if (active && id == turn.toString()) wire?.heard(turn) } }
+      override fun onDone(id: String?) { runOnUiThread { id?.toIntOrNull()?.let(delivery::playbackFinished) } }
     })
     scope.launch {
       try {
         val history = withContext(Dispatchers.IO) { priorAttempts(this@PhoneStandActivity, record) }
         val link = LessonLink("ws://127.0.0.1:8000/api/v1/glasses/live", false, history,
-          profile?.optString("stage"), profile?.optString("goal"), "phone_stand")
+          profile?.optString("stage"), profile?.optString("goal"), scores, "phone_stand")
         wire = link
-        check(withTimeout(10000) { link.events.receive() }.optString("type") == "ready")
+        val ready = withTimeout(10000) { link.events.receive() }
+        check(ready.optString("type") == "ready")
+        val builtIn = ready.optString("tutorMode") == "built_in_only"
+        val earlier = ready.opt("earlierPractice") == true
+        val readyPrompt = when {
+          builtIn && earlier -> R.string.edulens_phone_built_in_return
+          builtIn -> R.string.edulens_phone_built_in_ready
+          earlier -> R.string.edulens_phone_return
+          else -> R.string.edulens_phone_ready
+        }
         camera = PhoneStandCamera(preview, { bytes ->
           link.frame(bytes)
           if (!active) {
@@ -79,35 +110,59 @@ class PhoneStandActivity : Activity() {
             clock = SystemClock.elapsedRealtime()
             active = true
             send.isEnabled = true
-            listen.isEnabled = Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(this@PhoneStandActivity)
-              && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-            status.text = "Camera on. Ask about the page or say “use the example”."
+            listen.isEnabled = speechDevice.available()
+            status.setText(readyPrompt)
           }
-        }, { stopWithMessage("The phone camera stopped. Check camera access and start a new lesson.") })
-        camera?.open()
+        }, { stopWithMessage(R.string.edulens_phone_camera_stopped) })
+        if (resumed) camera?.open()
         for (event in link.events) {
-          if (event.optInt("id", -1) != turn) continue
-          when (event.optString("type")) {
+          val paused = event.optBoolean("paused")
+          if (paused && camera != null) {
+            stopVoice()
+            speech.cancel()
+            listen.isEnabled = false
+            response.clear()
+            camera?.close()
+            camera = null
+            preview.visibility = View.GONE
+          }
+          val id = event.opt("id") as? Int ?: continue
+          val type = event.optString("type")
+          if (!delivery.receiving(id) || (camera == null && !paused && type != "notice")) continue
+          when (type) {
             "say" -> response.add(event.getString("text"))
-            "notice" -> status.text = event.getString("text")
+            "notice" -> {
+              delivery.cancel()
+              response.clear()
+              status.text = event.getString("text")
+            }
             "done" -> {
               val words = response.joinToString(" ")
+              response.clear()
+              delivery.complete(id, shown = words.isNotBlank())
+              if (words.isBlank()) continue
               status.text = words
-              if (voiceReady) voice?.speak(words, TextToSpeech.QUEUE_FLUSH, null, turn.toString()) else link.heard(turn)
-              answers++
-              guided = guided || event.optBoolean("guided")
-              if (event.has("practice")) topic = event.getString("practice")
-              FractionCheck.read(event.optJSONObject("check"))?.let { check ->
-                if (check.result == "asked" || attempts.lastOrNull()?.item != check.item) attempts.add(check)
-                else attempts[attempts.lastIndex] = check
+              // Displaying the complete reply makes it available for a text-only follow-up.
+              link.heard(id)
+              speech.playWhenIdle {
+                if (voiceReady && voice?.speak(words, TextToSpeech.QUEUE_FLUSH, null, id.toString()) == TextToSpeech.SUCCESS) {
+                  delivery.playbackStarted(id)
+                }
               }
+              guided = guided || event.optBoolean("guided")
+              scores.practice(id, event.opt("practice") as? String)
             }
           }
         }
-        stopWithMessage("The tutor disconnected.")
-      } catch (e: CancellationException) { if (e is TimeoutCancellationException) stopWithMessage("The tutor connection timed out.") else throw e }
-      catch (_: Exception) { stopWithMessage("Could not start or continue this lesson. Check the rear camera and the tutor connection.") }
+        stopWithMessage(R.string.edulens_phone_disconnected)
+      } catch (e: CancellationException) { if (e is TimeoutCancellationException) stopWithMessage(R.string.edulens_phone_connection_timeout) else throw e }
+      catch (_: Exception) { stopWithMessage(R.string.edulens_phone_connection_error) }
     }
+  }
+
+  private fun stopVoice() {
+    delivery.playbackStopped()
+    voice?.stop()
   }
 
   private fun ask(input: String) {
@@ -117,35 +172,24 @@ class PhoneStandActivity : Activity() {
       endLesson()
       return
     }
-    voice?.stop()
-    recognizer?.cancel()
+    stopVoice()
+    speech.cancel()
     query.text.clear()
     response.clear()
-    status.text = "Waiting for the tutor…"
-    try { wire?.ask(++turn, words) } catch (_: Exception) { stopWithMessage("The tutor disconnected.") }
+    status.setText(R.string.edulens_phone_waiting)
+    turn++
+    delivery.begin(turn)
+    try { wire?.ask(turn, words) } catch (_: Exception) { stopWithMessage(R.string.edulens_phone_disconnected) }
   }
 
-  private fun startListening() {
-    if (Build.VERSION.SDK_INT < 31 || !active) return
-    voice?.stop()
-    val speech = recognizer ?: SpeechRecognizer.createOnDeviceSpeechRecognizer(this).also { recognizer = it }
-    speech.setRecognitionListener(object : RecognitionListener {
-      override fun onResults(results: Bundle) { results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let(::ask) }
-      override fun onError(code: Int) { if (active) status.text = "Try speaking again, or type your question." }
-      override fun onReadyForSpeech(params: Bundle?) { status.text = "Listening…" }
-      override fun onBeginningOfSpeech() {}
-      override fun onEndOfSpeech() {}
-      override fun onRmsChanged(rms: Float) {}
-      override fun onBufferReceived(buffer: ByteArray?) {}
-      override fun onPartialResults(results: Bundle?) {}
-      override fun onEvent(eventType: Int, params: Bundle?) {}
-    })
-    speech.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-      .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-      .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.US.toLanguageTag()))
+  override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+    super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    if (requestCode == AndroidPhoneSpeech.REQUEST && !closing && active) {
+      speech.permissionResult(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+    }
   }
 
-  private fun stopWithMessage(message: String) {
+  private fun stopWithMessage(@StringRes message: Int) {
     if (closing) return
     Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     endLesson()
@@ -159,16 +203,19 @@ class PhoneStandActivity : Activity() {
   private fun closeLesson() {
     if (closing) return
     closing = true
+    delivery.cancel()
     camera?.close()
-    recognizer?.destroy()
+    speech.cancel()
     voice?.stop()
     voice?.shutdown()
     wire?.close()
     scope.cancel()
     if (active) {
       active = false
-      val report = LessonReport(started, (SystemClock.elapsedRealtime() - clock) / 1000, turn, answers, 0,
-        topic, guided, attempts.lastOrNull(), attempts.toList(), "phone_stand")
+      val attempts = scores.snapshot()
+      val report = LessonReport(started, (SystemClock.elapsedRealtime() - clock) / 1000, turn, delivery.displayed, 0,
+        scores.topic, guided, attempts.lastOrNull(), attempts, "phone_stand", lessonId = lessonId,
+        displayed = delivery.displayed, heard = delivery.heard)
       val journal = record
       if (journal == null) report.save(settings(this)) else {
         LearningRecord.save(journal, report)
@@ -177,6 +224,25 @@ class PhoneStandActivity : Activity() {
     }
   }
 
+  override fun onResume() {
+    super.onResume()
+    resumed = true
+    if (!closing) {
+      camera?.open()
+      speech.setForeground(true)
+    }
+  }
+
+  override fun onPause() {
+    resumed = false
+    // Permission prompts and translucent activities can pause us without a stop.
+    camera?.close()
+    speech.setForeground(false)
+    stopVoice()
+    super.onPause()
+  }
+
   override fun onStop() { super.onStop(); closeLesson(); finish() }
   override fun onDestroy() { closeLesson(); super.onDestroy() }
+
 }

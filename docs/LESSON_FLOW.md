@@ -1,0 +1,60 @@
+# How a lesson changes state
+
+The phone stand and glasses use the same Python lesson. The server creates one instance when a connection starts. Its phase determines whether a question needs a page read, a local explanation, independent scoring or a guided model response. A missing local reply hands the turn back to the connection handler. [Lesson implementation](../src/ai/fraction_lesson.py) · [Connection handler](../src/api/glasses.py)
+
+## Transitions
+
+The first matching action takes precedence. In every phase a spoken or typed disclosure takes priority over a current assessment and over navigation. A page reader can also return either pause signal. The second table covers commands that apply across phases.
+
+| Current phase | Input or event | Next phase and learner-visible effect |
+| --- | --- | --- |
+| Reading a page | Readable supported expression | Confirmation. The tutor reads back the exact expression and asks if it is right. An unclear or unsupported page stays here. |
+| Confirming | Yes, an independent-practice command or a correction | Yes opens guided explanation. “Check what I remember” and other practice commands request a fresh item on the current topic. “Review earlier practice” explicitly resumes pending work. The confirmed expression is excluded from independent choices. Rejecting the readback clears that expression and requires a fresh view. |
+| Guided work | Explain again, request practice, or ask a new question | Replay gives local guidance. Practice offers an independent question when one is eligible. An ordinary question can use the provider for the active problem. |
+| Awaiting an answer | A number the scorer understands | Reasoning. The tutor records the answer outcome and asks how the learner worked it out. An ambiguous answer or hint request repeats the question without a new score. |
+| Reasoning | A method, a guess, or a request for help | A clear method or an explicit skip completes the attempt. Ambiguous or contradictory reasoning gets one clarification. Asking for help leaves the attempt in reasoning. The original answer outcome is retained. |
+| Clarifying | Revised method or skip | Completion. The same attempt gets its final reasoning category. A request for another check can move directly into review. Asking for help keeps the clarification open. |
+| Completed | Try another, review earlier practice, replay, or ask a follow-up | An unresolved result offers guided review. A new eligible item opens independent practice. Explicit earlier review can restore a deferred topic. Replay gives local guidance. A follow-up can use the provider. |
+| Assessment pause | Any tutoring or worksheet command | The assessment pause stays active and capture stays off. A disclosure moves to support. |
+| Support pause | Any tutoring, assessment or worksheet command | The support pause stays active. The service sends the local support message without grading or asking the provider. |
+
+| Control or event | Where it applies | Effect |
+| --- | --- | --- |
+| Read a new worksheet | Any active phase outside a pause | Save any planned review, reset the active question, and enter page reading. An explicit switch, including “read my new page” during a pending read, clears prior images and conversation. The server waits for a picture received after the request. Asking it to read the same page again can reuse a recent picture. |
+| Choose a built-in example | Reading, confirming, guided or completed | Open that example for confirmation and invalidate old conversation context. During an independent check, end the check or explicitly switch worksheets first. |
+| End the check | Awaiting an answer, reasoning or clarifying | Return to guided work on the current worksheet. The lesson remains open and its earlier evidence remains available. |
+| Repeat or replay | Glasses playback or a server turn | Glasses can repeat a completed utterance locally. A spoken model replay sent to the server can run a guided explanation. During a reasoning check the server keeps asking for the learner’s own method. Phone-stand text follows the normal turn rules. |
+| Cancel or ask another question | An unfinished turn | The connection cancels unfinished provider work and clears any pending playback acknowledgement. A score already delivered on a phrase belongs to its original turn. |
+| End lesson or disconnect | Every phase, including both pauses | End closes the connection. Disconnect also cancels outstanding work and discards this connection's conversation. Android closes capture and saves the report for a lesson that became active. A new connection starts in page reading and can load the prior attempts supplied by the device. |
+
+A disclosure goes directly to the local support response. An unsafe provider reply follows a different path. The server withholds the proposed reply, returns a local worksheet prompt without adding that turn to provider history, and leaves the current phase available. A disclosure found in an image requires a page read before capture can be paused. [Safety and interruption tests](../tests/api/test_glasses.py)
+
+Both pause types clear the server's recent pictures and release its glasses decoder. A worker that was already decoding may finish the current frame. It cannot publish that frame once the lesson has paused. The phone path accepts JPEGs and no longer creates a video decoder. These changes cannot recall an image already sent to the reader. See the [camera and privacy checks](../tests/api/test_guidance_privacy.py).
+
+When a question needs a camera image, its turn owns the wait for a fresh frame. A cancel, replacement question, pause, end or disconnect can interrupt that wait even when a frame becomes ready in the same event-loop cycle. If a provider is already processing the question, the server stops delivery before waiting for the provider to finish cleanup. It discards any late reply or error before it can change the current worksheet or reach the learner. The anonymous turn counters record one outcome for each accepted question, including a cancellation that arrives before the reply task starts. [Buffered interruption tests](../tests/api/test_lesson_interruptions.py) · [Late provider reply tests](../tests/api/test_glasses.py)
+
+Each page read and guided explanation has a 40-second deadline covering the wait for the previous provider request to close, frame selection, image encoding and the provider request. The watch for a missing frame lasts at most two seconds within that deadline. A provider that finishes cleanup after the deadline yields the ordinary timeout notice. The learner can ask again. A new worksheet also invalidates pictures still buffered in the glasses video decoder. The server checks where each encoded picture began in the incoming stream before offering it to the reader.
+
+Local replies, including a support or assessment pause, can reach the device while an interrupted model request is still closing. Only one model request uses the connection at a time. A waiting replacement can itself be interrupted. The server selects fresh images once the connection is available and finishes cleanup before releasing the tutor. The [delivery tests](../tests/api/test_delivery_boundaries.py) hold the old request open until the test receives both the pause and a subsequent local reply.
+
+The [guidance code](../src/ai/guidance.py) screens the proposed reply before delivery. Only acknowledged guidance enters the last four exchanges available to the model. An interrupted reply stays out. Changing the worksheet or pausing clears the conversation. A phone can acknowledge a displayed reply while the server is still finishing its send. A failed send discards the pending exchange.
+
+## Worksheet and independent check
+
+After the safety check, the [navigation rules](../src/ai/lesson_navigation.py) decide whether a command can run in this phase. A request for an example during an independent attempt, explanation or clarification keeps the question open. The learner can still give an answer or explain the method. The request cannot consume a clarification or change the recorded score. [Navigation tests](../tests/test_lesson_navigation.py)
+
+The active worksheet keeps its exact expression, skill and revision together. Selecting a new problem or rejecting a readback advances the revision so the connection can discard old conversation context. Resuming a parallel check restores the exercise the learner reviewed, even after choosing another example in the same topic or reading a new page. If the learner reviewed `3/4 = ?/8`, ending the resumed check and asking for an explanation returns to that fraction. [Worksheet logic](../src/ai/worksheet.py) · [Switch and pause traces](../tests/test_practice_transitions.py)
+
+The independent-practice decision reads one learner turn, its current phase, the exercise, the original answer result and any earlier method judgment. It returns a control action, an answer, a request to clarify or a completed method judgment. The lesson applies that decision and constructs the spoken reply and score event. A request for help carries no new evidence. A final unclear clarification preserves a previously demonstrated misconception. [Practice decisions](../src/ai/independent_practice.py)
+
+## Choosing a returning learner’s first activity
+
+The phone sends the latest exposure to each active question, including unanswered offers, plus the latest answer for each skill if absent from those exposures. This fits in at most 20 of the 24 history slots for the current catalog. For an older report with an empty or missing attempts list, the phone can use its single saved check. If a legacy check records only that someone responded, the method remains ungraded. A family correction excludes the whole report. A guest can use only the most recent guest report. The phone checks the current journal for eligibility on every lesson.
+
+Each skill can have one pending activity. A missed answer or an unverified method can trigger review immediately, even when the number matched. A matched answer with a valid explanation becomes due for a delayed check after three full days from the saved lesson start. Reviews take priority over delayed checks. Within each priority, the most recent eligible answer comes first. Ties at startup keep device order. [Returning practice decision](../src/ai/returning_practice.py)
+
+At the start of a lesson, the phone stand offers “check what I remember” when that history has work ready. Glasses accept the same spoken request. For example, a learner who answered a mixture question correctly and skipped the method can get guided review of that mixture, then an independent notebook-price question. The family report records how the new question compares with the earlier one. **Try at home** suggests an activity for the topic. The next lesson selects its exercise from the learner's current history. [Startup and comparison events](LESSON_EVENTS.md)
+
+Switching worksheets after giving a number preserves it for guided review, even when the learner has yet to explain it. An unanswered follow-up leaves the earlier evidence in place. A new answer supersedes pending work for that skill alone. Say “review earlier practice” to return to deferred work. Guidance adds no independent attempt. See the [continuity cases](../tests/test_review_continuity.py) and [lesson traces](../tests/test_lesson_flow.py).
+
+The [selector](../src/ai/practice_selection.py) excludes the current session's worked questions across reversed equalities, moved blanks, redundant factors of one and rearranged proportions. For instance, working through `4/3 = 8/6` rules out `3/4 = ?/8`. Putting a variable in a denominator can change the allowed values, so that remains a separate problem. A follow-up label describes the exercise relationship only. A delayed check in the same form cannot establish transfer. [Comparison examples](../tests/test_practice_equivalence.py) · [Report fields](LESSON_EVENTS.md#follow-up-questions)

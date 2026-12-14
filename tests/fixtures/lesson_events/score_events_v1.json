@@ -1,0 +1,132 @@
+{
+  "version": 1,
+  "questions": {
+    "1": "my turn",
+    "2": "six",
+    "3": "I doubled both numbers",
+    "4": "try another",
+    "5": "check what I remember",
+    "6": "seven",
+    "7": "I divided both sides by three",
+    "8": "use the example",
+    "9": "This is a quiz",
+    "10": "my turn"
+  },
+  "events": {
+    "example": {"type":"say","id":8,"text":"The example is 1/2=2/4. Shall we try it?"},
+    "exampleDone": {"type":"done","id":8},
+    "pause": {"type":"say","id":9,"text":"Follow your school's rules for this assessment. I'll pause tutoring. Say “end lesson” when you're ready.","paused":true},
+    "pauseDone": {"type":"done","id":9,"paused":true},
+    "stillPaused": {"type":"say","id":10,"text":"Follow your school's rules for this assessment. I'll pause tutoring. Say “end lesson” when you're ready.","paused":true},
+    "stillPausedDone": {"type":"done","id":10,"paused":true},
+    "offer": {"type":"say","id":1,"text":"Your turn, without hints. Three quarters is how many eighths?","check":{"item":0,"result":"asked"},"practice":"equivalent_fractions"},
+    "offerDone": {"type":"done","id":1,"practice":"equivalent_fractions","check":{"item":0,"result":"asked"}},
+    "answer": {"type":"say","id":2,"text":"How did you work it out? You can also say “skip”.","check":{"item":0,"result":"matched"},"practice":"equivalent_fractions"},
+    "answerDone": {"type":"done","id":2,"practice":"equivalent_fractions","check":{"item":0,"result":"matched"}},
+    "method": {"type":"say","id":3,"text":"Your answer and method matched.","check":{"item":0,"result":"matched","reasoningStatus":"valid"},"practice":"equivalent_fractions"},
+    "options": {"type":"say","id":3,"text":"Say “try another” or “end lesson”."},
+    "methodDone": {"type":"done","id":3,"practice":"equivalent_fractions","check":{"item":0,"result":"matched","reasoningStatus":"valid"}},
+    "nextOffer": {"type":"say","id":4,"text":"Your turn, without hints. Two thirds is how many sixths?","check":{"item":1,"result":"asked"},"practice":"equivalent_fractions"},
+    "nextDone": {"type":"done","id":4,"practice":"equivalent_fractions","check":{"item":1,"result":"asked"}},
+    "delayed": {"type":"say","id":5,"text":"Let's check what you remember in a different setting or form. Solve three x equals twenty one.","practice":"equations","check":{"item":9,"result":"asked","elapsedDays":7,"comparison":"different"}},
+    "delayedDone": {"type":"done","id":5,"practice":"equations","check":{"item":9,"result":"asked","elapsedDays":7,"comparison":"different"}},
+    "number": {"type":"say","id":6,"text":"How did you work it out? You can also say “skip”.","practice":"equations","check":{"item":9,"result":"matched","elapsedDays":7,"comparison":"different"}},
+    "numberDone": {"type":"done","id":6,"practice":"equations","check":{"item":9,"result":"matched","elapsedDays":7,"comparison":"different"}},
+    "division": {"type":"say","id":7,"text":"Your answer and method matched.","practice":"equations","check":{"item":9,"result":"matched","elapsedDays":7,"comparison":"different","reasoningStatus":"valid"}}
+  },
+  "injected": {
+    "badItem": {"type":"say","id":1,"practice":"ratios","check":{"item":5.5,"result":"matched"}},
+    "notice": {"type":"notice","id":1,"text":"Please ask again."},
+    "afterExample": {"type":"say","id":8,"practice":"ratios","check":{"item":5,"result":"matched"}},
+    "duringPause": {"type":"say","id":9,"practice":"ratios","check":{"item":5,"result":"matched"}},
+    "afterPause": {"type":"done","id":10,"practice":"ratios","check":{"item":5,"result":"matched"}},
+    "future": {"type":"say","id":99,"practice":"ratios","check":{"item":8,"result":"matched"}},
+    "stringId": {"type":"done","id":"1","practice":"ratios","check":{"item":8,"result":"matched"}},
+    "legacyReply": {"type":"say","id":3,"text":"Your answer and method matched."},
+    "legacyDone": {"type":"done","id":3,"check":{"item":0,"result":"matched","responded":true},"practice":"equivalent_fractions"}
+  },
+  "states": {
+    "empty": {"attempts":[],"topic":null},
+    "offered": {"attempts":[{"item":0,"result":"asked"}],"topic":"equivalent_fractions"},
+    "answered": {"attempts":[{"item":0,"result":"matched"}],"topic":"equivalent_fractions"},
+    "explained": {"attempts":[{"item":0,"result":"matched","reasoningStatus":"valid"}],"topic":"equivalent_fractions"},
+    "twoItems": {"attempts":[{"item":0,"result":"matched","reasoningStatus":"valid"},{"item":1,"result":"asked"}],"topic":"equivalent_fractions"},
+    "legacyAnswer": {"attempts":[{"item":0,"result":"matched","responded":true}],"topic":"equivalent_fractions"},
+    "followUp": {"attempts":[{"item":9,"result":"matched","elapsedDays":7,"comparison":"different","reasoningStatus":"valid"}],"topic":"equations"}
+  },
+  "traces": [
+    {
+      "name":"unscored_completion_and_pause_cannot_gain_late_scores",
+      "source":"phone_stand",
+      "steps":[
+        ["ask",8], ["deliver","example"], ["deliver","exampleDone"], ["inject","afterExample"], ["expect","empty"],
+        ["ask",9], ["deliver","pause"], ["inject","duringPause"], ["deliver","pauseDone"], ["expect","empty"],
+        ["ask",10], ["inject","afterPause"], ["deliver","stillPaused"], ["deliver","stillPausedDone"], ["expect","empty"], ["end"]
+      ]
+    },
+    {
+      "name":"notice_ends_the_turn_before_a_delayed_offer",
+      "steps":[
+        ["ask",1], ["hold","offer"], ["hold","offerDone"], ["inject","notice"],
+        ["repeat","offer"], ["repeat","offerDone"], ["expect","empty"], ["end"]
+      ]
+    },
+    {
+      "name":"comparison_survives_disconnect",
+      "scoreVersion":2,
+      "now":691200000,
+      "lastAttempts":[{"item":8,"started":86400000,"result":"matched","reasoningStatus":"valid"}],
+      "steps":[
+        ["ask",5], ["deliver","delayed"], ["deliver","delayedDone"],
+        ["ask",6], ["deliver","number"], ["deliver","numberDone"],
+        ["ask",7], ["disconnect","division"], ["expect","followUp"]
+      ]
+    },
+    {
+      "name":"duplicate_score_and_second_item",
+      "source":"phone_stand",
+      "steps":[
+        ["ask",1], ["deliver","offer"], ["repeat","offer"], ["deliver","offerDone"], ["expect","offered"],
+        ["ask",2], ["deliver","answer"], ["deliver","answerDone"], ["expect","answered"],
+        ["ask",3], ["deliver","method"], ["deliver","options"], ["deliver","methodDone"], ["repeat","methodDone"], ["expect","explained"],
+        ["ask",4], ["deliver","nextOffer"], ["deliver","nextDone"], ["expect","twoItems"], ["end"]
+      ]
+    },
+    {
+      "name":"cancel_then_receive_issued_score",
+      "source":"glasses",
+      "steps":[
+        ["ask",1], ["deliver","offer"], ["deliver","offerDone"],
+        ["ask",2], ["hold","answer"], ["hold","answerDone"], ["cancel"], ["expect","offered"],
+        ["ask",3], ["repeat","answer"], ["expect","answered"], ["deliver","method"], ["expect","explained"],
+        ["repeat","answerDone"], ["deliver","options"], ["deliver","methodDone"], ["expect","explained"], ["end"]
+      ]
+    },
+    {
+      "name":"unsolicited_and_malformed_ids",
+      "source":"glasses",
+      "steps":[
+        ["inject","future"], ["expect","empty"], ["ask",1], ["inject","stringId"], ["inject","badItem"], ["expect","empty"],
+        ["deliver","offer"], ["deliver","offerDone"], ["inject","future"], ["expect","offered"], ["end"]
+      ]
+    },
+    {
+      "name":"disconnect_before_playback_or_done",
+      "source":"phone_stand",
+      "steps":[
+        ["ask",1], ["deliver","offer"], ["deliver","offerDone"],
+        ["ask",2], ["deliver","answer"], ["deliver","answerDone"],
+        ["ask",3], ["disconnect","method"], ["expect","explained"]
+      ]
+    },
+    {
+      "name":"legacy_completion_without_early_score",
+      "steps":[
+        ["ask",1], ["hold","offer"], ["deliver","offerDone"], ["expect","offered"],
+        ["ask",2], ["hold","answer"], ["deliver","answerDone"], ["expect","answered"],
+        ["ask",3], ["hold","method"], ["inject","legacyReply"], ["expect","answered"],
+        ["deliver","options"], ["hold","methodDone"], ["inject","legacyDone"], ["expect","legacyAnswer"], ["end"]
+      ]
+    }
+  ]
+}

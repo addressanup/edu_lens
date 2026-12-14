@@ -61,8 +61,8 @@ def test_three_learners_day_eight(tmp_path):
                     assert ask(answer)[1]["check"]["result"] == result
                     check = ask(reasoning)[1]["check"]
                     assert check["reasoningStatus"] == rubric
-                entry = dict(started=day_one, seconds=42, questions=3, answers=3, cues=0,
-                             attempts=[check], check=check, practice="equivalent_fractions")
+                entry = {"started": day_one, "seconds": 42, "questions": 3, "answers": 3, "cues": 0,
+                             "attempts": [check], "check": check, "practice": "equivalent_fractions"}
                 sync(entries=[entry])
                 restored, = sync()
                 history = [{k: v for k, v in c.items() if k not in ("elapsedDays", "responded")} |
@@ -73,7 +73,8 @@ def test_three_learners_day_eight(tmp_path):
                         assert "remember" in speech
                         assert event["check"]["elapsedDays"] >= 7 and event["check"]["item"] == 3
                         retention_item = event["check"]["item"]
-                        scaffold = "delayed transfer"
+                        assert "similar form" in speech
+                        scaffold = "delayed similar question"
                     else:
                         assert event["guided"] and "3/4" in speech and "check" not in event
                         if learner == "B":
@@ -86,7 +87,7 @@ def test_three_learners_day_eight(tmp_path):
                         assert event["check"]["item"] not in (0, retention_item)
                         assert "elapsedDays" not in event["check"]
                     second = event["check"]
-                    sync(entries=[entry | dict(started=today, check=second, attempts=[second])])
+                    sync(entries=[entry | {"started": today, "check": second, "attempts": [second]}])
                     report = sync()[0]
                     assert "responded" not in report["check"]
                     assert report["check"].get("elapsedDays") == second.get("elapsedDays")

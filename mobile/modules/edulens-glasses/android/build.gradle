@@ -1,3 +1,6 @@
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+
 plugins {
   id 'com.android.library'
   id 'expo-module-gradle-plugin'
@@ -6,10 +9,97 @@ plugins {
 group = 'ai.edulens.glasses'
 version = '1.4.0'
 
+def scopeProperty = providers.gradleProperty('edulensPhoneOnly').getOrElse('false')
+if (!(scopeProperty in ['true', 'false'])) {
+  throw new GradleException('edulensPhoneOnly must be true or false')
+}
+def phoneOnly = scopeProperty == 'true'
+
+@CacheableTask
+abstract class GenerateReportAssets extends DefaultTask {
+  @InputFile @PathSensitive(PathSensitivity.NONE) abstract RegularFileProperty getChecksFile()
+  @InputFile @PathSensitive(PathSensitivity.NONE) abstract RegularFileProperty getPracticeFile()
+  @OutputDirectory abstract DirectoryProperty getOutputDirectory()
+
+  GenerateReportAssets() {
+    // Gradle can otherwise leave unrelated files added to an up-to-date output directory.
+    outputs.upToDateWhen { task ->
+      def names = task.outputDirectory.get().asFile.list()
+      names != null && names.length == 2 && names.toList().containsAll(['fraction_checks.json', 'school_practice.json'])
+    }
+  }
+
+  private static Object readCatalog(File source) {
+    try {
+      return new JsonSlurper().parse(source, 'UTF-8')
+    } catch (Exception ignored) {
+      throw new GradleException("Could not read JSON in ${source.name}.")
+    }
+  }
+
+  protected static boolean hasText(Object value) {
+    return value instanceof String && !value.trim().isEmpty()
+  }
+
+  @TaskAction
+  void generate() {
+    def checks = readCatalog(checksFile.get().asFile)
+    def practice = readCatalog(practiceFile.get().asFile)
+    if (!(checks instanceof List) || checks.isEmpty() || !(practice instanceof Map) || practice.isEmpty()) {
+      throw new GradleException('Invalid Android report catalogs.')
+    }
+    def ids = new HashSet()
+    def reports = checks.collect { row ->
+      if (!(row instanceof Map) || !(row.id instanceof Integer) || row.id < 0 || !ids.add(row.id) ||
+          !hasText(row.display) || !hasText(row.skill) || (row.containsKey('retired') && !(row.retired instanceof Boolean))) {
+        throw new GradleException('Invalid exercise ID or report fields in fraction_checks.json.')
+      }
+      def report = [id: row.id, display: row.display, skill: row.skill]
+      if (row.containsKey('retired')) report.retired = row.retired
+      return report
+    }
+    // Android 1.4.0 used IDs 0 through 14. Keep retired IDs and append any new ones.
+    if (ids.size() < 15 || ids.max() != ids.size() - 1) {
+      throw new GradleException('Keep all historical exercise IDs consecutive in fraction_checks.json.')
+    }
+    def activities = practice.collectEntries { key, row ->
+      if (!hasText(key) || !(row instanceof Map) || !hasText(row.topic) || !hasText(row.activity)) {
+        throw new GradleException('Invalid topic or activity in school_practice.json.')
+      }
+      return [(key): [topic: row.topic, activity: row.activity]]
+    }
+    def directory = outputDirectory.get().asFile
+    if ((directory.exists() && !directory.deleteDir()) || !directory.mkdirs()) {
+      throw new GradleException('Could not prepare the generated Android report assets.')
+    }
+    new File(directory, 'fraction_checks.json').setText(JsonOutput.toJson(reports) + '\n', 'UTF-8')
+    new File(directory, 'school_practice.json').setText(JsonOutput.toJson(activities) + '\n', 'UTF-8')
+  }
+}
+
+def curriculum = layout.projectDirectory.dir('../../../../data/curriculum/practice')
+androidComponents.onVariants(androidComponents.selector().all()) { variant ->
+  def generateAssets = tasks.register("generate${variant.name.capitalize()}ReportAssets", GenerateReportAssets) {
+    checksFile.set(curriculum.file('fraction_checks.json'))
+    practiceFile.set(curriculum.file('school_practice.json'))
+  }
+  variant.sources.assets.addGeneratedSourceDirectory(generateAssets) { it.outputDirectory }
+}
+
 android {
   namespace 'ai.edulens.glasses'
-  sourceSets.main.assets.srcDir file('../../../../data/curriculum/practice')
+  buildFeatures.buildConfig = true
+  sourceSets.main.java.srcDir(phoneOnly ? 'src/phoneOnly/java' : 'src/dual/java')
+  sourceSets.androidTest.java.srcDir(phoneOnly ? 'src/androidTestPhoneOnly/java' : 'src/androidTestDual/java')
+  if (phoneOnly) {
+    sourceSets.main.manifest.srcFile 'src/phoneOnly/AndroidManifest.xml'
+  } else {
+    sourceSets.androidTest.manifest.srcFile 'src/androidTestDual/AndroidManifest.xml'
+    sourceSets.androidTest.assets.srcDir 'src/androidTestDual/assets'
+  }
+  sourceSets.androidTest.assets.srcDir file('../../../../tests/fixtures/lesson_events')
   defaultConfig {
+    buildConfigField 'boolean', 'EDULENS_PHONE_ONLY', scopeProperty
     versionName '1.4.0'
     versionCode 6
     minSdk 29
@@ -17,14 +107,17 @@ android {
   }
 }
 
+def okhttpVersion = '5.4.0'
 dependencies {
-  implementation 'com.meta.wearable:mwdat-core:1.1.0'
-  implementation 'com.meta.wearable:mwdat-camera:1.1.0'
-  implementation 'com.meta.wearable:mwdat-speech:1.1.0'
-  implementation 'com.meta.wearable:mwdat-display:1.1.0'
-  implementation 'com.squareup.okhttp3:okhttp:4.12.0'
-  androidTestImplementation 'com.meta.wearable:mwdat-mockdevice:1.1.0'
-  androidTestImplementation 'com.squareup.okhttp3:mockwebserver:4.12.0'
+  if (!phoneOnly) {
+    implementation 'com.meta.wearable:mwdat-core:1.1.0'
+    implementation 'com.meta.wearable:mwdat-camera:1.1.0'
+    implementation 'com.meta.wearable:mwdat-speech:1.1.0'
+    implementation 'com.meta.wearable:mwdat-display:1.1.0'
+    androidTestImplementation 'com.meta.wearable:mwdat-mockdevice:1.1.0'
+  }
+  implementation "com.squareup.okhttp3:okhttp:$okhttpVersion"
+  androidTestImplementation "com.squareup.okhttp3:mockwebserver3:$okhttpVersion"
   androidTestImplementation 'androidx.test:runner:1.7.0'
   androidTestImplementation 'androidx.test.ext:junit:1.3.0'
 }

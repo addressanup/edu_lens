@@ -4,10 +4,11 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import androidx.core.graphics.createBitmap
 
 /** Both bars represent the same whole, and the shaded portion has exactly the same width. */
 internal fun fractionBars(compare: Boolean): Bitmap {
-  val bitmap = Bitmap.createBitmap(384, 110, Bitmap.Config.ARGB_8888)
+  val bitmap = createBitmap(384, 110)
   val canvas = Canvas(bitmap)
   val paint = Paint(Paint.ANTI_ALIAS_FLAG)
   for ((row, parts) in (if (compare) listOf(2, 4) else listOf(2)).withIndex()) {

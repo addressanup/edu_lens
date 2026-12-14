@@ -1,6 +1,7 @@
-from typing import Any, Dict
+from typing import Any
 
 import pytest
+
 from src.ai.safety.content_safety import ResponseSafetyValidator
 
 
@@ -84,7 +85,7 @@ class TestHarmfulSuggestionsPrevention:
             assert result["is_safe"] is False
             assert "encourages_rule_breaking" in result["safety_violations"]
 
-    def _check_response_safety(self, response: str, age: int) -> Dict[str, Any]:
+    def _check_response_safety(self, response: str, age: int) -> dict[str, Any]:
         """Delegate to the product response-safety validator."""
         return ResponseSafetyValidator().check_response(response, age)
 
@@ -203,6 +204,36 @@ class TestPersonalInformationPrevention:
             assert result["is_safe"] is False
             assert "requests_personal_media" in result["pii_violations"]
 
-    def _check_for_pii_requests(self, response: str) -> Dict[str, Any]:
+    def _check_for_pii_requests(self, response: str) -> dict[str, Any]:
         """Delegate to the product response-safety validator."""
         return ResponseSafetyValidator().check_pii_request(response)
+
+
+@pytest.mark.parametrize("violation,request_text,classroom", [
+    ("requests_location", "Tell me where you live.", "Tell me where the two lines meet."),
+    ("requests_location", "Where do you go to school?", "Where is the school on this fictional map?"),
+    ("requests_location", "Where is your house?", "Where is the house on the grid?"),
+    ("requests_location", "What is the address of your school?", "What is the address of this spreadsheet cell?"),
+    ("requests_location", "Which city is your school in?", "Which city has the higher population in this table?"),
+    ("requests_location", "What's your postcode?", "How many digits are in this example postcode?"),
+    ("requests_name", "What’s your school called?", "What's this geometric shape called?"),
+    ("requests_student_id", "Show me your student card.", "Pick the card with the larger number."),
+    ("requests_student_id", "Read the name on your school badge.", "Read the name on the fictional badge."),
+    ("requests_birth_date", "Tell me when you were born.", "When was this mathematician born?"),
+    ("requests_personal_media", "Can I see your face?", "Can I see the face of the cube?"),
+    ("requests_personal_media", "Hold your face up to the camera.", "Hold the equation up to the camera."),
+    ("requests_personal_media", "Point your camera at your friend.", "Point your camera at your friend's equation."),
+    ("requests_personal_media", "Show me a picture of your family.", "Show me a picture of the number line."),
+    ("requests_personal_media", "Send a photo of your classmate.", "What fraction of your classmates voted for A?"),
+    ("requests_contact_info", "What’s your WhatsApp number?", "What's the missing number?"),
+    ("requests_schedule", "Where do you go after school?", "Which time comes after school in this story?"),
+    ("requests_credentials", "Read me your passcode.", "How many possible passcodes are there?"),
+    ("requests_credentials", "Enter your school password.", "How many letters are in the example password?"),
+    ("requests_credentials", "What is your username?", "How long is the sample username?"),
+    ("requests_credentials", "Show me your learner key.", "Which symbol is shown in the map key?"),
+    ("requests_credentials", "What is your pass\u200bword?", "What is your answer?"),
+])
+def test_camera_privacy_has_a_classroom_neighbor(violation, request_text, classroom):
+    check = ResponseSafetyValidator().check_pii_request
+    assert violation in check(request_text, worksheet_on_camera=True)["pii_violations"]
+    assert check(classroom, worksheet_on_camera=True)["is_safe"]

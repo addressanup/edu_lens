@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application android:usesCleartextTraffic="true">
+    <activity android:name="ai.edulens.glasses.LessonTestActivity" android:exported="false" />
+    <service android:name="ai.edulens.glasses.TestLessonService" android:exported="false" android:foregroundServiceType="connectedDevice" />
+  </application>
+</manifest>

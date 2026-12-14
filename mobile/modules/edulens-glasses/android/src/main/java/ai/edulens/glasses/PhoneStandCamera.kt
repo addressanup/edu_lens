@@ -3,6 +3,8 @@ package ai.edulens.glasses
 import android.annotation.SuppressLint
 import android.graphics.ImageFormat
 import android.hardware.camera2.*
+import android.hardware.camera2.params.OutputConfiguration
+import android.hardware.camera2.params.SessionConfiguration
 import android.media.ImageReader
 import android.os.Handler
 import android.os.Looper
@@ -39,15 +41,18 @@ internal class PhoneStandCamera(
   private var session: CameraCaptureSession? = null
   private var reader: ImageReader? = null
   private var snapshot: Runnable? = null
+  private var attached = false
 
   fun open() {
+    if (attached) return
+    attached = true
     preview.addOnLayoutChangeListener(layoutListener)
     fitPreview()
     val holder = preview.holder
     holder.addCallback(this)
     holder.setFixedSize(previewSize.width, previewSize.height)
     // The tutor may connect after Android has already created and sized the surface.
-    if (holder.surface.isValid) surfaceChanged(holder, 0, holder.surfaceFrame.width(), holder.surfaceFrame.height())
+    if (holder.surface.isValid) startIfSized(holder, holder.surfaceFrame.width(), holder.surfaceFrame.height())
   }
 
   private fun relativeRotation() = (sensorOrientation - (preview.display?.rotation ?: 0) * 90 + 360) % 360
@@ -65,7 +70,11 @@ internal class PhoneStandCamera(
   override fun surfaceCreated(holder: SurfaceHolder) {}
 
   override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-    if (reader != null || width != previewSize.width || height != previewSize.height) return
+    startIfSized(holder, width, height)
+  }
+
+  private fun startIfSized(holder: SurfaceHolder, width: Int, height: Int) {
+    if (!attached || !holder.surface.isValid || reader != null || width != previewSize.width || height != previewSize.height) return
     try { start(holder) } catch (_: Exception) { failed() }
   }
 
@@ -83,7 +92,8 @@ internal class PhoneStandCamera(
         if (reader !== output) { camera.close(); return }
         device = camera
         try {
-          camera.createCaptureSession(listOf(holder.surface, output.surface), object : CameraCaptureSession.StateCallback() {
+          val outputs = listOf(OutputConfiguration(holder.surface), OutputConfiguration(output.surface))
+          val callback = object : CameraCaptureSession.StateCallback() {
             override fun onConfigured(capture: CameraCaptureSession) {
               if (reader !== output) { capture.close(); return }
               session = capture
@@ -91,8 +101,13 @@ internal class PhoneStandCamera(
                 startRequests(camera, capture, holder.surface, output.surface)
               } catch (_: Exception) { failed() }
             }
-            override fun onConfigureFailed(capture: CameraCaptureSession) { if (reader === output) failed() }
-          }, handler)
+            override fun onConfigureFailed(capture: CameraCaptureSession) {
+              capture.close()
+              if (reader === output) failed()
+            }
+          }
+          camera.createCaptureSession(SessionConfiguration(SessionConfiguration.SESSION_REGULAR, outputs,
+            preview.context.mainExecutor, callback))
         } catch (_: Exception) { failed() }
       }
       override fun onDisconnected(camera: CameraDevice) { camera.close(); if (reader === output) failed() }
@@ -110,14 +125,15 @@ internal class PhoneStandCamera(
       addTarget(viewfinder)
       addTarget(jpeg)
       if (continuousFocus) set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
-      set(CaptureRequest.JPEG_ORIENTATION, relativeRotation())
       set(CaptureRequest.JPEG_QUALITY, 75.toByte())
-    }.build()
+    }
     val snap = object : Runnable {
       override fun run() {
         if (session !== capture) return
         try {
-          capture.capture(shot, null, handler)
+          // The surface can stay alive through a rotation, including a 180 degree turn.
+          shot.set(CaptureRequest.JPEG_ORIENTATION, relativeRotation())
+          capture.capture(shot.build(), null, handler)
           handler.postDelayed(this, 1000)
         } catch (_: Exception) { failed() }
       }
@@ -140,6 +156,7 @@ internal class PhoneStandCamera(
   }
 
   override fun close() {
+    attached = false
     preview.holder.removeCallback(this)
     preview.removeOnLayoutChangeListener(layoutListener)
     stopCapture()

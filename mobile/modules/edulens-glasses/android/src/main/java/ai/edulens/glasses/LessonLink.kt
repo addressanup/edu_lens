@@ -13,18 +13,21 @@ import okio.ByteString.Companion.toByteString
 import org.json.JSONObject
 
 /** The server receives the live HEVC stream only between spoken start and end commands. */
-internal class LessonLink(endpoint: String, visuals: Boolean, lastAttempts: org.json.JSONArray, stage: String?, goal: String?, source: String = "glasses") : AutoCloseable {
+internal class LessonLink(endpoint: String, visuals: Boolean, lastAttempts: org.json.JSONArray, stage: String?, goal: String?, private val scores: LessonScores, source: String = "glasses") : AutoCloseable {
   companion object {
     private val client = OkHttpClient.Builder().pingInterval(15, TimeUnit.SECONDS).retryOnConnectionFailure(false).build()
   }
   val events = Channel<JSONObject>(16)
   private val socket = client.newWebSocket(Request.Builder().url(endpoint).build(), object : WebSocketListener() {
     override fun onOpen(webSocket: WebSocket, response: Response) {
-      webSocket.send(JSONObject().put("type", "start").put("visuals", visuals).put("lesson", "fractions")
-        .put("lastAttempts", lastAttempts).put("source", source).put("stage", stage).put("goal", goal).toString())
+      val start = JSONObject().put("type", "start").put("visuals", visuals).put("lesson", "fractions").put("scoreVersion", 2)
+        .put("lastAttempts", lastAttempts).put("source", source).put("stage", stage).put("goal", goal)
+      if (source == "phone_stand") start.put("reportTutorMode", true).put("reportEarlierPractice", true)
+      webSocket.send(start.toString())
     }
     override fun onMessage(webSocket: WebSocket, text: String) {
       val event = runCatching { if (text.length <= 5000) JSONObject(text) else null }.getOrNull()
+      if (event != null) scores.accept(event)
       if (event == null || events.trySend(event).isFailure) {
         events.close(IOException("The tutor connection could not keep up."))
         webSocket.cancel()
@@ -42,11 +45,13 @@ internal class LessonLink(endpoint: String, visuals: Boolean, lastAttempts: org.
     check(socket.send(buffer.duplicate().toByteString())) { "The video connection closed." }
   }
   fun ask(id: Int, question: String) {
+    scores.expect(id)
     check(socket.send(JSONObject().put("type", "ask").put("id", id).put("text", question).toString()))
   }
   fun cancelTurn() { socket.send("""{"type":"cancel"}""") }
   fun heard(id: Int) { socket.send(JSONObject().put("type", "heard").put("id", id).toString()) }
   override fun close() {
+    scores.close()
     if (socket.queueSize() == 0L && socket.send("""{"type":"end"}""")) socket.close(1000, null)
     else socket.cancel()
     events.cancel()

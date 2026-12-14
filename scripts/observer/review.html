@@ -1,0 +1,38 @@
+<div class="wrap">
+  <aside>
+    <h2 id="reviewName"></h2>
+    <div class="progress">
+      <label id="total" for="progress"></label>
+      <progress id="progress"></progress>
+    </div>
+    <nav id="sections" aria-label="Review sections"></nav>
+    <label class="mobile" id="jumpLabel" for="jump">Review section</label>
+    <select id="jump" class="mobile"></select>
+    <p class="aside-note">Works offline. Save a draft to keep your work. Use fictional examples only.</p>
+  </aside>
+  <main>
+    <noscript>Open this worksheet in a browser with JavaScript enabled or ask for the JSON version.</noscript>
+    <div id="flash" role="status" hidden></div>
+    <h1 id="title" tabindex="-1"></h1>
+    <p id="guide"></p>
+    <div id="body"></div>
+    <p class="hint" role="status" id="requirements"></p>
+    <div class="footer">
+      <button id="back">Back</button>
+      <button class="primary" id="next">Next</button>
+    </div>
+    <p class="fine" id="saveState" role="status">Save a draft before closing. Nothing is uploaded.</p>
+  </main>
+</div>
+<dialog id="rubric" aria-labelledby="rubricName">
+  <h2 id="rubricName">Review guide</h2>
+  <p id="scope"></p>
+  <dl id="definitions"></dl>
+  <p id="privacy">Use a team ID. Keep real names, transcripts and personal information out of your examples.</p>
+  <p class="fine">Save a draft to download your work. Use Open draft in this same worksheet to continue. Finish &amp; download prepares the file for your review lead.</p>
+  <details>
+    <summary>Worksheet details</summary>
+    <dl id="build"></dl>
+  </details>
+  <div class="actions"><button id="dismiss" class="primary">Back to review</button></div>
+</dialog>

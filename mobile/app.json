@@ -36,7 +36,9 @@
           }
         }
       ],
-      "./plugins/withMetaGlasses"
+      "./plugins/withNativeBuildPaths",
+      "./plugins/withMetaGlasses",
+      "./plugins/withReleaseSigning"
     ],
     "scheme": "edulens"
   }

@@ -100,6 +100,29 @@ config.local.yaml
 # Privacy - never commit user data
 data/user_profiles/
 data/learning_sessions/
+method-review.json
+method-result.json
+safety-review.json
+safety-result.json
+curriculum-review.json
+curriculum-result.json
+# Repeat downloads get a numbered suffix in common browsers.
+method-review (*).json
+curriculum-review (*).json
+safety-review (*).json
+edulens-*-draft-*.json
+method-review.html
+curriculum-review.html
+safety-review.html
+candidate-results/
+qualification.json
+pilot-results/
+learner-keys.txt
+records.sqlite3
+records.sqlite3-*
+edulens-phone-only-phone-*.json
+edulens-companion-*.json
+edulens-distribution-*.json
 node_modules/
 
 # Expo (student app build/cache artifacts)

@@ -8,8 +8,8 @@ from io import BytesIO
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from PIL import Image
 
-from src.ai.realtime_lesson import MODEL, RealtimeLesson
 from src.ai.fraction_lesson import PAGE_READER
+from src.ai.realtime_lesson import MODEL, RealtimeLesson
 from src.api.glasses import lesson_tutor, router
 
 app = FastAPI()

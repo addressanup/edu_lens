@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="edulens_phone_connecting">Point the rear camera at your worksheet. Connecting…</string>
+    <string name="edulens_phone_preview">Live worksheet camera preview</string>
+    <string name="edulens_phone_question_hint">Ask a question or enter your answer</string>
+    <string name="edulens_phone_send">Send</string>
+    <string name="edulens_phone_speak">Speak</string>
+    <string name="edulens_phone_end">End lesson</string>
+    <string name="edulens_phone_ready">Camera on. Ask about the page or say “use the example”.</string>
+    <string name="edulens_phone_built_in_ready">Camera on. Built-in practice only. Say or type “use the example”.</string>
+    <string name="edulens_phone_built_in_return">Camera on. Built-in practice only. Say or type “check what I remember” for earlier work or “use the example” to start fresh.</string>
+    <string name="edulens_phone_return">Camera on. Say or type “check what I remember” for earlier work, or ask about the page.</string>
+    <string name="edulens_phone_camera_stopped">The phone camera stopped. Check camera access and start a new lesson.</string>
+    <string name="edulens_phone_disconnected">The tutor disconnected.</string>
+    <string name="edulens_phone_connection_timeout">The tutor connection timed out.</string>
+    <string name="edulens_phone_connection_error">Could not start or continue this lesson. Check the rear camera and the tutor connection.</string>
+    <string name="edulens_phone_waiting">Waiting for the tutor…</string>
+    <string name="edulens_phone_microphone_denied">You can type your question. To speak, allow microphone access.</string>
+    <string name="edulens_phone_speech_error">Try speaking again, or type your question.</string>
+    <string name="edulens_phone_listening">Listening…</string>
+    <string name="edulens_phone_speech_unavailable">On-device speech is unavailable. Type your question instead.</string>
+</resources>

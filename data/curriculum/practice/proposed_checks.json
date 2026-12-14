@@ -1,0 +1,4 @@
+[
+  {"id":15,"skill":"two_step","band":3,"question":"Divide x by three, then add two to get nine. What is x?","display":"x/3 + 2 = 9","answer":21,"inverse":"subtract","operand":2,"multiplier":3,"proposedForm":"undo a constant then a quotient"},
+  {"id":16,"skill":"algebraic","band":2,"question":"Four x over seven equals how many x over twenty one? Give the coefficient.","display":"4x/7 = ?x/21","answer":12,"denominator":21,"factor":3,"proposedForm":"scale a coefficient and denominator"}
+]

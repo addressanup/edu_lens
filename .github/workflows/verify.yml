@@ -1,0 +1,161 @@
+name: Verify EduLens
+
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 1 * * *'
+
+permissions:
+  contents: read
+
+env:
+  PYTHON_DOTENV_DISABLED: '1'
+  EXPO_NO_DOTENV: '1'
+  EXPO_NO_TELEMETRY: '1'
+  OPENAI_API_KEY: ''
+  EDULENS_RECORD_DB: ''
+  EDULENS_RECORD_KEY_HASHES: ''
+
+jobs:
+  fast:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.12']
+        model: ['gpt-realtime-2.1', 'gpt-realtime-2.1-mini']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - name: Check the change including the merged pull request
+        run: git diff --check HEAD^1 HEAD
+      - run: python -m pip install -r requirements-dev.txt
+      - run: npm ci --prefix mobile
+      - run: make test-gate REPORT="$RUNNER_TEMP/fast.json"
+        env:
+          EDULENS_REALTIME_MODEL: ${{ matrix.model }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fast-${{ matrix.python }}-${{ matrix.model }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fast.json
+          if-no-files-found: error
+          retention-days: 14
+
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [companion, phone]
+    env:
+      ANDROID_SERIAL: emulator-5554
+      EDULENS_PHONE_ONLY: ${{ matrix.mode == 'phone' && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: python -m pip install -r requirements-dev.txt
+      - run: npm ci && npx expo prebuild --platform android --no-install
+        working-directory: mobile
+      - name: Prepare a fresh emulator with a rear camera
+        run: |
+          sudo chown "$USER" /dev/kvm
+          echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;27.1.12297006" "cmake;3.22.1" \
+            "emulator" "system-images;android-35;google_apis;x86_64"
+          echo no | avdmanager create avd -n EduLensCI -k "system-images;android-35;google_apis;x86_64" -d pixel_6
+      - name: Run native tests and launch the packaged app
+        run: |
+          emulator -avd EduLensCI -port 5554 -no-window -no-snapshot -no-audio -no-boot-anim \
+            -camera-back emulated -camera-front none -gpu swiftshader_indirect -cores 2 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          trap 'adb -s "$ANDROID_SERIAL" emu kill || true' EXIT
+          until [[ $(adb -s "$ANDROID_SERIAL" shell getprop sys.boot_completed 2>/dev/null | tr -d "\r") == 1 ]]; do
+            if (( SECONDS >= 240 )); then echo "Emulator boot timed out"; exit 1; fi
+            sleep 2
+          done
+          if [[ "$EDULENS_PHONE_ONLY" == "1" ]]; then
+            make android-phone-checks REPORT="$RUNNER_TEMP/android.json"
+          else
+            make android-gate REPORT="$RUNNER_TEMP/android.json"
+            if [[ "$GITHUB_EVENT_NAME" == "schedule" || "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+              mkdir "$RUNNER_TEMP/history"
+              make android-history REPORT="$RUNNER_TEMP/history/native.json"
+              make packaged-performance REPORT="$RUNNER_TEMP/history/packaged.json"
+              python -m scripts.verify_history "$RUNNER_TEMP/android.json" "$RUNNER_TEMP/history/native.json" \
+                "$RUNNER_TEMP/history/packaged.json" --report "$RUNNER_TEMP/history/summary.json"
+            fi
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-${{ matrix.mode }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/android.json
+          if-no-files-found: error
+          retention-days: 14
+
+      # Keep failed measurements too, outside the six job folders used by verify_matrix.
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.mode == 'companion' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        with:
+          name: history-${{ github.run_attempt }}-reports
+          path: ${{ runner.temp }}/history/*.json
+          if-no-files-found: error
+          retention-days: 14
+
+  verification:
+    needs: [fast, android]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Require all jobs including any scheduled measurements
+        env:
+          FAST_RESULT: ${{ needs.fast.result }}
+          ANDROID_RESULT: ${{ needs.android.result }}
+        run: test "$FAST_RESULT" = success && test "$ANDROID_RESULT" = success
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-dev.txt
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*-${{ github.run_attempt }}'
+          path: ${{ runner.temp }}/jobs
+      - name: Verify all six reports from this attempt (rerun all jobs after a failure)
+        run: python -m scripts.verify_matrix "$RUNNER_TEMP/jobs" --report "$RUNNER_TEMP/matrix.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verification-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/matrix.json
+          if-no-files-found: error
+          retention-days: 14
