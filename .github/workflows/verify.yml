@@ -95,11 +95,20 @@ jobs:
           echo no | avdmanager create avd -n EduLensCI -k "system-images;android-35;google_apis;x86_64" -d pixel_6
       - name: Run native tests and launch the packaged app
         run: |
+          adb start-server
+          emulator -accel-check
+          boot_log="$RUNNER_TEMP/emulator.log"
           emulator -avd EduLensCI -port 5554 -no-window -no-snapshot -no-audio -no-boot-anim \
-            -camera-back emulated -camera-front none -gpu swiftshader_indirect -cores 2 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+            -camera-back emulated -camera-front none -gpu swiftshader -feature -Vulkan \
+            -feature -WiFiPacketStream -cores 2 -no-metrics > "$boot_log" 2>&1 &
+          emulator_pid=$!
           trap 'adb -s "$ANDROID_SERIAL" emu kill || true' EXIT
           until [[ $(adb -s "$ANDROID_SERIAL" shell getprop sys.boot_completed 2>/dev/null | tr -d "\r") == 1 ]]; do
-            if (( SECONDS >= 240 )); then echo "Emulator boot timed out"; exit 1; fi
+            if ! kill -0 "$emulator_pid" 2>/dev/null || (( SECONDS >= 240 )); then
+              echo "::error::Android emulator failed to boot"
+              tail -n 60 "$boot_log"
+              exit 1
+            fi
             sleep 2
           done
           if [[ "$EDULENS_PHONE_ONLY" == "1" ]]; then
