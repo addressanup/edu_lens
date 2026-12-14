@@ -87,7 +87,9 @@ jobs:
       - name: Prepare a fresh emulator with a rear camera
         run: |
           sudo chown "$USER" /dev/kvm
-          echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+          # GITHUB_PATH takes effect in the next step. The SDK managers run in this one.
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          printf '%s\n' "$ANDROID_HOME/platform-tools" "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
           sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;27.1.12297006" "cmake;3.22.1" \
             "emulator" "system-images;android-35;google_apis;x86_64"
           echo no | avdmanager create avd -n EduLensCI -k "system-images;android-35;google_apis;x86_64" -d pixel_6

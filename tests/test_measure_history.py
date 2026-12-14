@@ -8,6 +8,41 @@ import pytest
 from fastapi.testclient import TestClient
 
 from scripts import measure_history
+from src.api import record_store
+
+
+def _coordinate_in_process_trial(monkeypatch):
+    # Releasing both HTTP callers together doesn't guarantee that the fast
+    # in-process restore will see the writer. Wait for SQLite on the server
+    # connection, never for the benchmark's own lock-holding connection.
+    restore = measure_history.contended_restore
+    sync = measure_history.sync
+    connection = record_store.connection
+
+    def coordinated(*args, **kwargs):
+        writing = Event()
+
+        def trace(statement):
+            if statement == "BEGIN IMMEDIATE":
+                writing.set()
+
+        @contextmanager
+        def observe(path):
+            with connection(path) as db:
+                db.set_trace_callback(trace)
+                yield db
+
+        def ordered_sync(client, state=None, **changes):
+            if state is None:  # Only the full restore, not the initial delta or the writer.
+                assert writing.wait(timeout=3), "Competing write never reached SQLite"
+            return sync(client, state, **changes)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(record_store, "connection", observe)
+            patch.setattr(measure_history, "sync", ordered_sync)
+            return restore(*args, **kwargs)
+
+    monkeypatch.setattr(measure_history, "contended_restore", coordinated)
 
 
 @pytest.mark.parametrize("record_format", [3, 4])
@@ -30,6 +65,7 @@ def test_history_trial_runs_recovery_against_temporary_store(monkeypatch, tmp_pa
             return verify_retry(*args, **kwargs)
 
     monkeypatch.setattr(measure_history, "verify_retry", brief_lock_rehearsal)
+    _coordinate_in_process_trial(monkeypatch)
 
     @contextmanager
     def in_process(db, key, version):
